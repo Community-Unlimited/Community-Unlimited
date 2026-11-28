@@ -8,11 +8,20 @@
 
 import { useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { get, post } from "../api/client";
-import type { Enrollment, Module, Person, ScheduledEvent } from "../api/types";
+import { del, get, patch, post } from "../api/client";
+import type {
+  Enrollment,
+  EventDeleteResult,
+  Module,
+  Person,
+  ScheduledEvent,
+} from "../api/types";
 import {
+  AlertTriangleIcon,
   CalendarIcon,
   CheckCircleIcon,
+  PencilIcon,
+  TrashIcon,
   WhatsAppIcon,
 } from "../components/icons";
 import {
@@ -32,6 +41,20 @@ import {
 
 /** datetime-local gives wall-clock text; stamp it as Singapore time. */
 const toSgtIso = (local: string) => `${local}:00+08:00`;
+
+function toSgtInput(iso: string): string {
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Singapore",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+  }).formatToParts(new Date(iso));
+  const map = Object.fromEntries(parts.map((p) => [p.type, p.value]));
+  return `${map.year}-${map.month}-${map.day}T${map.hour}:${map.minute}`;
+}
 
 const formatWhen = (iso: string) =>
   new Date(iso).toLocaleString("en-SG", {
@@ -65,6 +88,36 @@ export default function Events() {
   const [start, setStart] = useState("");
   const [end, setEnd] = useState("");
   const [capacity, setCapacity] = useState(10);
+
+  const [editingEvent, setEditingEvent] = useState<ScheduledEvent | null>(null);
+  const [editTitle, setEditTitle] = useState("");
+  const [editKind, setEditKind] = useState("training");
+  const [editModuleCode, setEditModuleCode] = useState("");
+  const [editVenue, setEditVenue] = useState("");
+  const [editStart, setEditStart] = useState("");
+  const [editEnd, setEditEnd] = useState("");
+  const [editCapacity, setEditCapacity] = useState(10);
+  const [editError, setEditError] = useState<string | null>(null);
+
+  const [deletingEvent, setDeletingEvent] = useState<ScheduledEvent | null>(null);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
+
+  const openEditModal = (ev: ScheduledEvent) => {
+    setEditError(null);
+    setEditingEvent(ev);
+    setEditTitle(ev.title);
+    setEditKind(ev.kind);
+    setEditModuleCode(ev.module_code ?? "");
+    setEditVenue(ev.venue);
+    setEditStart(toSgtInput(ev.starts_at));
+    setEditEnd(toSgtInput(ev.ends_at));
+    setEditCapacity(ev.capacity);
+  };
+
+  const openDeleteModal = (ev: ScheduledEvent) => {
+    setDeleteError(null);
+    setDeletingEvent(ev);
+  };
 
   const events = useQuery({
     queryKey: ["events"],
@@ -157,6 +210,66 @@ export default function Events() {
       refresh("enrollments", "launch-control", "pending-quals", "people");
     },
     onError: (err) => setError((err as Error).message),
+  });
+
+  const updateEvent = useMutation({
+    mutationFn: () => {
+      if (!editingEvent) throw new Error("No session selected");
+      return patch<ScheduledEvent>(`/api/events/${editingEvent.id}`, {
+        title: editTitle,
+        kind: editKind,
+        module_code: editKind === "training" && editModuleCode ? editModuleCode : null,
+        venue: editVenue,
+        starts_at: toSgtIso(editStart),
+        ends_at: toSgtIso(editEnd),
+        capacity: editCapacity,
+      });
+    },
+    onSuccess: (updated) => {
+      setError(null);
+      setEditError(null);
+      setEditingEvent(null);
+      const renotified = updated.renotified_count ?? 0;
+      const failed = updated.notification_failed_count ?? 0;
+      if (renotified > 0) {
+        setNotice(
+          `Updated “${updated.title}”. Renotified ${renotified} participant(s) on WhatsApp with the change notice and a new availability poll.` +
+            (failed > 0 ? ` (${failed} message send(s) failed.)` : ""),
+        );
+      } else {
+        setNotice(
+          `Updated “${updated.title}”. No WhatsApp notifications were sent because invites have not been sent yet (or schedule/venue/title did not change).`,
+        );
+      }
+      refresh("events", "enrollments", "launch-control");
+    },
+    onError: (err) => setEditError((err as Error).message),
+  });
+
+  const deleteEvent = useMutation({
+    mutationFn: (eventId: number) =>
+      del<EventDeleteResult>(`/api/events/${eventId}`),
+    onSuccess: (res) => {
+      const deletedTitle = deletingEvent?.title ?? "session";
+      setError(null);
+      setDeleteError(null);
+      if (expanded === res.event_id) setExpanded(null);
+      setDeletingEvent(null);
+      if (res.notified_count > 0) {
+        setNotice(
+          `Deleted “${deletedTitle}” and notified ${res.notified_count} participant(s) on WhatsApp.` +
+            (res.failed_count > 0
+              ? ` (${res.failed_count} notification send(s) failed.)`
+              : ""),
+        );
+      } else {
+        setNotice(
+          `Deleted “${deletedTitle}”. No WhatsApp notifications were sent because invites had not been sent yet.`,
+        );
+      }
+      refresh("events", "enrollments", "launch-control");
+    },
+    onError: (err) => setDeleteError((err as Error).message),
   });
 
   const counts = useMemo(() => {
@@ -520,16 +633,29 @@ export default function Events() {
                       style={{ width: `${pct}%` }}
                     />
                   </div>
-                  <p className="mt-2 text-xs tabular-nums text-cu-body-text">
-                    <span className="font-semibold text-cu-green">
-                      {ev.acknowledged_yes} yes
+                  <p className="mt-2 flex flex-wrap items-center justify-between gap-2 text-xs tabular-nums text-cu-body-text">
+                    <span>
+                      <span className="font-semibold text-cu-green">
+                        {ev.acknowledged_yes} yes
+                      </span>
+                      {" · "}
+                      <span className="font-semibold text-cu-red">
+                        {ev.acknowledged_no} no
+                      </span>
+                      {" · "}
+                      <span>{ev.awaiting_reply} awaiting reply</span>
                     </span>
-                    {" · "}
-                    <span className="font-semibold text-cu-red">
-                      {ev.acknowledged_no} no
+                    <span
+                      className={`rounded-md px-2 py-0.5 text-[11px] font-semibold ${
+                        ev.invites_sent_count > 0
+                          ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
+                          : "bg-slate-100 text-slate-600 border border-slate-200"
+                      }`}
+                    >
+                      {ev.invites_sent_count > 0
+                        ? `WhatsApp sent (${ev.invites_sent_count})`
+                        : "WhatsApp not sent yet"}
                     </span>
-                    {" · "}
-                    <span>{ev.awaiting_reply} awaiting reply</span>
                   </p>
                 </div>
 
@@ -568,15 +694,45 @@ export default function Events() {
 
                 {/* Bottom action row */}
                 <div className="mt-3.5 flex flex-wrap items-center justify-between gap-2 border-t border-cu-line-soft pt-3">
-                  <button
-                    type="button"
-                    disabled={invite.isPending}
-                    onClick={() => invite.mutate(ev.id)}
-                    className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50/80 px-3 py-1.5 text-xs font-semibold text-emerald-700 transition hover:bg-emerald-100 disabled:opacity-50"
-                  >
-                    <WhatsAppIcon />
-                    Send WhatsApp Invites
-                  </button>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={invite.isPending}
+                      onClick={() => invite.mutate(ev.id)}
+                      className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50/80 px-3 py-1.5 text-xs font-semibold text-emerald-700 transition hover:bg-emerald-100 disabled:opacity-50"
+                    >
+                      <WhatsAppIcon />
+                      Send WhatsApp Invites
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => openEditModal(ev)}
+                      title={
+                        ev.invites_sent_count > 0
+                          ? "Edit session (will renotify invited users on WhatsApp with a new availability poll)"
+                          : "Edit session (no WhatsApp notifications will be sent yet)"
+                      }
+                      className="inline-flex items-center gap-1.5 rounded-xl border border-cu-border-strong bg-white px-3 py-1.5 text-xs font-semibold text-cu-ink transition hover:bg-cu-line-soft"
+                    >
+                      <PencilIcon />
+                      Edit
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => openDeleteModal(ev)}
+                      title={
+                        ev.invites_sent_count > 0
+                          ? "Delete session (will notify invited users on WhatsApp)"
+                          : "Delete session (no WhatsApp notifications will be sent yet)"
+                      }
+                      className="inline-flex items-center gap-1.5 rounded-xl border border-cu-red/30 bg-white px-3 py-1.5 text-xs font-semibold text-cu-red transition hover:bg-cu-red-tint"
+                    >
+                      <TrashIcon />
+                      Delete
+                    </button>
+                  </div>
 
                   <button
                     type="button"
@@ -660,6 +816,323 @@ export default function Events() {
           )}
         </section>
       </PageContent>
+
+      {/* Edit Session Modal */}
+      {editingEvent && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="edit-session-title"
+          onClick={() => {
+            if (!updateEvent.isPending) setEditingEvent(null);
+          }}
+        >
+          <div
+            className="max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-2xl border border-cu-border bg-cu-surface p-5 shadow-xl sm:p-6"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-3 border-b border-cu-line-soft pb-3.5">
+              <div>
+                <h2
+                  id="edit-session-title"
+                  className="text-lg font-bold text-cu-ink"
+                >
+                  Edit Session
+                </h2>
+                <p className="mt-0.5 text-xs text-cu-body-text">
+                  Update the session details below.
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={updateEvent.isPending}
+                onClick={() => setEditingEvent(null)}
+                className="rounded-xl border border-cu-border-strong px-3 py-1.5 text-xs font-semibold text-cu-body-text hover:bg-cu-line-soft disabled:opacity-50"
+              >
+                Close
+              </button>
+            </div>
+
+            {/* User-side WhatsApp implication notice */}
+            <div
+              className={`mt-4 rounded-xl border p-3.5 text-xs leading-relaxed ${
+                editingEvent.invites_sent_count > 0
+                  ? "border-amber-300 bg-[#fffbeb] text-amber-950"
+                  : "border-cu-border bg-[#f8fafb] text-cu-body-text"
+              }`}
+            >
+              <div className="flex items-start gap-2.5">
+                {editingEvent.invites_sent_count > 0 ? (
+                  <AlertTriangleIcon className="mt-0.5 size-4 text-amber-600" />
+                ) : (
+                  <WhatsAppIcon className="mt-0.5 size-4 text-cu-teal-ink" />
+                )}
+                <div className="space-y-1">
+                  <p className="font-bold text-cu-ink">
+                    {editingEvent.invites_sent_count > 0
+                      ? `User Impact: Will renotify ${editingEvent.invites_sent_count} participant(s) on WhatsApp`
+                      : "User Impact: Nothing will happen on WhatsApp yet"}
+                  </p>
+                  {editingEvent.invites_sent_count > 0 ? (
+                    <p>
+                      WhatsApp messages have already been sent for this session.
+                      Saving changes to the title, date/time, or venue will{" "}
+                      <strong>renotify</strong> invited participants with the
+                      change (e.g.{" "}
+                      <em>
+                        &ldquo;{editingEvent.title} on DD/MM/YYYY has been moved
+                        to DD/MM/YYYY&rdquo;
+                      </em>
+                      ) and send a <strong>new availability poll</strong>. Prior
+                      RSVP counts will reset so they can confirm for the new
+                      details.
+                    </p>
+                  ) : (
+                    <p>
+                      WhatsApp messages have <strong>not been sent yet</strong>{" "}
+                      for this session, so editing now will{" "}
+                      <strong>not notify</strong> anyone on WhatsApp. (Note:
+                      once WhatsApp invites are sent, any future edit will
+                      automatically renotify participants and send a new
+                      availability poll.)
+                    </p>
+                  )}
+                </div>
+              </div>
+            </div>
+
+            {editError && (
+              <div className="mt-3">
+                <Banner tone="red">{editError}</Banner>
+              </div>
+            )}
+
+            <form
+              className="mt-4 grid gap-3.5 md:grid-cols-2"
+              onSubmit={(e) => {
+                e.preventDefault();
+                updateEvent.mutate();
+              }}
+            >
+              <Field label="Title" required>
+                <input
+                  className={inputClass}
+                  value={editTitle}
+                  onChange={(e) => setEditTitle(e.target.value)}
+                  required
+                />
+              </Field>
+              <Field label="Type">
+                <select
+                  className={inputClass}
+                  value={editKind}
+                  onChange={(e) => setEditKind(e.target.value)}
+                >
+                  <option value="training">Training (CB module)</option>
+                  <option value="community">Community event</option>
+                  <option value="briefing">Briefing</option>
+                </select>
+              </Field>
+              {editKind === "training" && (
+                <Field
+                  label="Module"
+                  hint="Leave blank to keep the slot unassigned."
+                >
+                  <select
+                    className={inputClass}
+                    value={editModuleCode}
+                    onChange={(e) => setEditModuleCode(e.target.value)}
+                  >
+                    <option value="">Not assigned yet</option>
+                    {modules.data?.map((m) => (
+                      <option key={m.code} value={m.code}>
+                        {m.code} — {m.name}
+                      </option>
+                    ))}
+                  </select>
+                </Field>
+              )}
+              <Field label="Venue" required>
+                <input
+                  className={inputClass}
+                  value={editVenue}
+                  onChange={(e) => setEditVenue(e.target.value)}
+                  required
+                />
+              </Field>
+              <Field label="Starts (Singapore time)" required>
+                <input
+                  type="datetime-local"
+                  className={inputClass}
+                  value={editStart}
+                  onChange={(e) => setEditStart(e.target.value)}
+                  required
+                />
+              </Field>
+              <Field label="Ends (Singapore time)" required>
+                <input
+                  type="datetime-local"
+                  className={inputClass}
+                  value={editEnd}
+                  onChange={(e) => setEditEnd(e.target.value)}
+                  required
+                />
+              </Field>
+              <Field label="Capacity">
+                <input
+                  type="number"
+                  min={1}
+                  className={inputClass}
+                  value={editCapacity}
+                  onChange={(e) => setEditCapacity(Number(e.target.value))}
+                />
+              </Field>
+
+              <div className="mt-2 flex flex-wrap items-center justify-end gap-2 md:col-span-2">
+                <Button
+                  type="button"
+                  variant="ghost"
+                  disabled={updateEvent.isPending}
+                  onClick={() => setEditingEvent(null)}
+                >
+                  Cancel
+                </Button>
+                <Button type="submit" disabled={updateEvent.isPending}>
+                  {updateEvent.isPending
+                    ? "Saving…"
+                    : editingEvent.invites_sent_count > 0
+                      ? "Save & Renotify Users"
+                      : "Save Changes"}
+                </Button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Delete Session Modal */}
+      {deletingEvent && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="delete-session-title"
+          onClick={() => {
+            if (!deleteEvent.isPending) setDeletingEvent(null);
+          }}
+        >
+          <div
+            className="w-full max-w-lg rounded-2xl border border-cu-border bg-cu-surface p-5 shadow-xl sm:p-6"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-3 border-b border-cu-line-soft pb-3.5">
+              <div>
+                <h2
+                  id="delete-session-title"
+                  className="text-lg font-bold text-cu-ink"
+                >
+                  Delete Session
+                </h2>
+                <p className="mt-0.5 text-xs text-cu-body-text">
+                  This action permanently removes the event and its enrollments.
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={deleteEvent.isPending}
+                onClick={() => setDeletingEvent(null)}
+                className="rounded-xl border border-cu-border-strong px-3 py-1.5 text-xs font-semibold text-cu-body-text hover:bg-cu-line-soft disabled:opacity-50"
+              >
+                Close
+              </button>
+            </div>
+
+            <div className="mt-4 rounded-xl border border-cu-line-soft bg-cu-page p-3.5 text-xs">
+              <p className="text-sm font-bold text-cu-ink">
+                {deletingEvent.title}
+              </p>
+              <p className="mt-1 text-cu-body-text">
+                {formatWhen(deletingEvent.starts_at)} • {deletingEvent.venue}
+              </p>
+              <p className="mt-1 text-cu-muted">
+                {deletingEvent.seats_taken} enrolled participant(s)
+              </p>
+            </div>
+
+            {/* User-side WhatsApp implication notice */}
+            <div
+              className={`mt-4 rounded-xl border p-3.5 text-xs leading-relaxed ${
+                deletingEvent.invites_sent_count > 0
+                  ? "border-cu-red/30 bg-cu-red-tint/60 text-cu-ink"
+                  : "border-cu-border bg-[#f8fafb] text-cu-body-text"
+              }`}
+            >
+              <div className="flex items-start gap-2.5">
+                {deletingEvent.invites_sent_count > 0 ? (
+                  <AlertTriangleIcon className="mt-0.5 size-4 text-cu-red" />
+                ) : (
+                  <WhatsAppIcon className="mt-0.5 size-4 text-cu-teal-ink" />
+                )}
+                <div className="space-y-1">
+                  <p className="font-bold text-cu-ink">
+                    {deletingEvent.invites_sent_count > 0
+                      ? `User Impact: Will notify ${deletingEvent.invites_sent_count} participant(s) on WhatsApp`
+                      : "User Impact: Nothing will happen on WhatsApp yet"}
+                  </p>
+                  {deletingEvent.invites_sent_count > 0 ? (
+                    <p>
+                      WhatsApp messages have already been sent for this session.
+                      Deleting it will automatically send a{" "}
+                      <strong>cancellation message</strong> on WhatsApp to all{" "}
+                      {deletingEvent.invites_sent_count} invited participant(s).
+                      (If WhatsApp messages had not been sent yet, nothing would
+                      be sent.)
+                    </p>
+                  ) : (
+                    <p>
+                      WhatsApp messages have <strong>not been sent yet</strong>{" "}
+                      for this session, so deleting it now will{" "}
+                      <strong>not notify</strong> anyone on WhatsApp. (Note: if
+                      you delete a session after WhatsApp messages are sent,
+                      participants will be notified of the cancellation.)
+                    </p>
+                  )}
+                </div>
+              </div>
+            </div>
+
+            {deleteError && (
+              <div className="mt-3">
+                <Banner tone="red">{deleteError}</Banner>
+              </div>
+            )}
+
+            <div className="mt-5 flex flex-wrap items-center justify-end gap-2">
+              <Button
+                type="button"
+                variant="ghost"
+                disabled={deleteEvent.isPending}
+                onClick={() => setDeletingEvent(null)}
+              >
+                Cancel
+              </Button>
+              <Button
+                type="button"
+                variant="danger"
+                disabled={deleteEvent.isPending}
+                onClick={() => deleteEvent.mutate(deletingEvent.id)}
+              >
+                {deleteEvent.isPending
+                  ? "Deleting…"
+                  : deletingEvent.invites_sent_count > 0
+                    ? "Delete & Notify Users"
+                    : "Delete Session"}
+              </Button>
+            </div>
+          </div>
+        </div>
+      )}
     </>
   );
 }

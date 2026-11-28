@@ -385,3 +385,204 @@ def test_webhook_handshake_rejects_a_wrong_token(client: TestClient) -> None:
         },
     )
     assert response.status_code == 403
+
+
+# --------------------------------------------------------------------------
+# edit & delete notifications
+# --------------------------------------------------------------------------
+
+
+def test_edit_event_before_invites_sent_does_not_notify_users(
+    client: TestClient, auth
+) -> None:
+    person_id = register(client, "Ah Huat", "91230020")
+    event_id = make_event(client, auth, title="CB1 Kopi Basics")
+    client.post(
+        f"/api/events/{event_id}/enroll",
+        json={"person_id": person_id},
+        headers=auth,
+    )
+
+    new_starts = datetime(2026, 10, 12, 9, 0, tzinfo=SGT)
+    res = client.patch(
+        f"/api/events/{event_id}",
+        json={
+            "title": "CB1 Kopi Basics (Updated)",
+            "venue": "Blk 210 Boon Lay",
+            "starts_at": new_starts.isoformat(),
+            "ends_at": (new_starts + timedelta(hours=2)).isoformat(),
+        },
+        headers=auth,
+    )
+    assert res.status_code == 200, res.text
+    data = res.json()
+    assert data["title"] == "CB1 Kopi Basics (Updated)"
+    assert data["invites_sent_count"] == 0
+    assert data["renotified_count"] == 0
+    assert get_fake_provider().sent == []
+
+
+def test_edit_event_after_invites_sent_renotifies_and_sends_new_poll(
+    client: TestClient, auth, db
+) -> None:
+    consented_id = register(client, "Ah Huat", "91230021", consent=True)
+    no_consent_id = register(client, "Quiet", "91230022", consent=False)
+    event_id = make_event(client, auth, title="CB1 Kopi Basics")
+    client.post(
+        f"/api/events/{event_id}/enroll",
+        json={"person_id": consented_id},
+        headers=auth,
+    )
+    invite(client, auth, event_id, [consented_id, no_consent_id])
+
+    # Confirm initial RSVP is recorded
+    reply_res = client.post(
+        "/api/dev/simulate-reply", json={"phone": "91230021", "response": "yes"}
+    )
+    assert reply_res.status_code == 200
+    assert reply_res.json()["acknowledged"] == 1
+
+    get_fake_provider().clear()
+    new_starts = datetime(2026, 10, 12, 9, 0, tzinfo=SGT)
+    res = client.patch(
+        f"/api/events/{event_id}",
+        json={
+            "starts_at": new_starts.isoformat(),
+            "ends_at": (new_starts + timedelta(hours=2)).isoformat(),
+            "venue": "Blk 210 Boon Lay",
+        },
+        headers=auth,
+    )
+    assert res.status_code == 200, res.text
+    data = res.json()
+    assert data["renotified_count"] == 1
+    assert data["invites_sent_count"] == 1
+    assert data["notification_failed_count"] == 0
+    # Old RSVP cleared so participants re-confirm for the new date
+    assert data["acknowledged_yes"] == 0
+    assert data["awaiting_reply"] == 1
+
+    sent = get_fake_provider().sent
+    assert len(sent) == 2
+
+    # 1. Change notification text
+    notice_body = sent[0]
+    assert notice_body["to"] == "6591230021"
+    assert notice_body["type"] == "text"
+    text = notice_body["text"]["body"]
+    assert "CB1 Kopi Basics" in text
+    assert "05/10/2026" in text
+    assert "has been moved to" in text
+    assert "12/10/2026" in text
+    assert "Blk 210 Boon Lay" in text
+
+    # 2. Updated poll / invite template
+    poll_body = sent[1]
+    assert poll_body["to"] == "6591230021"
+    assert poll_body["type"] == "template"
+    assert poll_body["template"]["name"] == "cu_event_invite"
+    body_params = [
+        p["text"]
+        for c in poll_body["template"]["components"]
+        if c["type"] == "body"
+        for p in c["parameters"]
+    ]
+    assert "12 Oct 2026" in body_params[2]
+    assert body_params[3] == "Blk 210 Boon Lay"
+
+    # Participant can answer the new poll
+    re_reply = client.post(
+        "/api/dev/simulate-reply", json={"phone": "91230021", "response": "maybe"}
+    )
+    assert re_reply.status_code == 200
+    assert re_reply.json()["acknowledged"] == 1
+    db.expire_all()
+    assert db.scalar(select(EventAcknowledgment)).response == "maybe"
+
+
+def test_delete_event_before_invites_sent_sends_nothing(
+    client: TestClient, auth
+) -> None:
+    person_id = register(client, "Ah Huat", "91230023")
+    event_id = make_event(client, auth, title="Unannounced Session")
+    client.post(
+        f"/api/events/{event_id}/enroll",
+        json={"person_id": person_id},
+        headers=auth,
+    )
+
+    res = client.delete(f"/api/events/{event_id}", headers=auth)
+    assert res.status_code == 200, res.text
+    assert res.json() == {
+        "deleted": True,
+        "event_id": event_id,
+        "notified_count": 0,
+        "failed_count": 0,
+    }
+    assert get_fake_provider().sent == []
+    assert client.get("/api/events", headers=auth).json() == []
+
+
+def test_delete_event_after_invites_sent_notifies_users_and_keeps_outbox_audit(
+    client: TestClient, auth, db
+) -> None:
+    person_id = register(client, "Mary", "91230024")
+    event_id = make_event(client, auth, title="Kopi Workshop")
+    invite(client, auth, event_id, [person_id])
+    get_fake_provider().clear()
+
+    res = client.delete(f"/api/events/{event_id}", headers=auth)
+    assert res.status_code == 200, res.text
+    assert res.json() == {
+        "deleted": True,
+        "event_id": event_id,
+        "notified_count": 1,
+        "failed_count": 0,
+    }
+
+    sent = get_fake_provider().sent
+    assert len(sent) == 1
+    assert sent[0]["to"] == "6591230024"
+    assert sent[0]["type"] == "text"
+    assert "Kopi Workshop" in sent[0]["text"]["body"]
+    assert "05/10/2026" in sent[0]["text"]["body"]
+    assert "cancelled" in sent[0]["text"]["body"]
+
+    # Event is gone, but the sent cancellation message remains for audit
+    assert client.get("/api/events", headers=auth).json() == []
+    db.expire_all()
+    cancelled_msg = db.scalar(
+        select(OutboundMessage).where(OutboundMessage.kind == "event_cancelled")
+    )
+    assert cancelled_msg is not None
+    assert cancelled_msg.status == "sent"
+
+
+def test_edit_training_event_refuses_public_holiday(client: TestClient, auth) -> None:
+    starts = datetime(2026, 11, 2, 9, 0, tzinfo=SGT)
+    created = client.post(
+        "/api/events",
+        json={
+            "title": "CB1 Training",
+            "kind": "training",
+            "venue": "BLCC Culinary Studio",
+            "starts_at": starts.isoformat(),
+            "ends_at": (starts + timedelta(hours=3)).isoformat(),
+            "capacity": 10,
+        },
+        headers=auth,
+    )
+    assert created.status_code == 201
+    event_id = created.json()["id"]
+
+    holiday = datetime(2026, 11, 9, 9, 0, tzinfo=SGT)  # Deepavali observed
+    res = client.patch(
+        f"/api/events/{event_id}",
+        json={
+            "starts_at": holiday.isoformat(),
+            "ends_at": (holiday + timedelta(hours=3)).isoformat(),
+        },
+        headers=auth,
+    )
+    assert res.status_code == 422
+    assert "public holiday" in res.json()["detail"].lower()

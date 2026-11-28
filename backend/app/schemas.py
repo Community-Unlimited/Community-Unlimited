@@ -345,13 +345,16 @@ class EventCreate(BaseModel):
 
 
 class EventUpdate(BaseModel):
-    title: str | None = None
+    title: str | None = Field(default=None, min_length=1, max_length=200)
+    kind: Literal["training", "community", "briefing"] | None = None
+    module_code: str | None = None
     venue: str | None = None
     starts_at: datetime | None = None
     ends_at: datetime | None = None
     capacity: int | None = Field(default=None, ge=1, le=500)
     status: str | None = None
     notes: str | None = None
+    notify_users: bool = True
 
 
 class EventOut(ORMModel):
@@ -371,6 +374,16 @@ class EventOut(ORMModel):
     acknowledged_no: int = 0
     acknowledged_maybe: int = 0
     awaiting_reply: int = 0
+    invites_sent_count: int = 0
+    renotified_count: int = 0
+    notification_failed_count: int = 0
+
+
+class EventDeleteOut(BaseModel):
+    deleted: bool = True
+    event_id: int
+    notified_count: int = 0
+    failed_count: int = 0
 
 
 class EnrollRequest(BaseModel):

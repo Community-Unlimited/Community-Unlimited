@@ -80,6 +80,16 @@ export interface ScheduledEvent {
   acknowledged_no: number;
   acknowledged_maybe: number;
   awaiting_reply: number;
+  invites_sent_count: number;
+  renotified_count?: number;
+  notification_failed_count?: number;
+}
+
+export interface EventDeleteResult {
+  deleted: boolean;
+  event_id: number;
+  notified_count: number;
+  failed_count: number;
 }
 
 export interface Enrollment {

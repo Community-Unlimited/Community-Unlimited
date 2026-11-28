@@ -6,6 +6,8 @@ idempotent, always auditable, and never lost when the provider is unreachable.
 
 from __future__ import annotations
 
+from datetime import datetime
+
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -16,8 +18,11 @@ from app.whatsapp import templates
 from app.whatsapp.provider import get_provider
 
 
-def invite_dedupe_key(event_id: int, person_id: int) -> str:
-    return f"event_invite:{event_id}:person:{person_id}"
+def invite_dedupe_key(
+    event_id: int, person_id: int, suffix: str | None = None
+) -> str:
+    base = f"event_invite:{event_id}:person:{person_id}"
+    return f"{base}:{suffix}" if suffix else base
 
 
 def format_when(event: ScheduledEvent) -> str:
@@ -29,15 +34,100 @@ def format_when(event: ScheduledEvent) -> str:
     ).replace("PM", "pm")
 
 
+def format_date_and_time(starts_at: datetime, ends_at: datetime) -> str:
+    """DD/MM/YYYY (HH:MMam-HH:MMpm) in Singapore local time."""
+    local = starts_at.astimezone(SGT)
+    local_end = ends_at.astimezone(SGT)
+    if local.date() == local_end.date():
+        raw = f"{local:%d/%m/%Y} ({local:%I:%M%p}-{local_end:%I:%M%p})"
+    else:
+        raw = f"{local:%d/%m/%Y %I:%M%p} - {local_end:%d/%m/%Y %I:%M%p}"
+    return raw.replace("AM", "am").replace("PM", "pm")
+
+
+def build_event_change_text(
+    *,
+    preferred_name: str,
+    old_title: str,
+    old_starts_at: datetime,
+    old_ends_at: datetime,
+    old_venue: str,
+    new_event: ScheduledEvent,
+) -> str:
+    """Clear WhatsApp notice explaining what changed before sending a new poll."""
+    old_when = format_date_and_time(old_starts_at, old_ends_at)
+    new_when = format_date_and_time(new_event.starts_at, new_event.ends_at)
+    schedule_changed = (
+        old_starts_at != new_event.starts_at or old_ends_at != new_event.ends_at
+    )
+    venue_changed = old_venue != new_event.venue
+    title_changed = old_title != new_event.title
+
+    if schedule_changed and title_changed:
+        summary = (
+            f"*{old_title}* on {old_when} has been updated to "
+            f"*{new_event.title}* on *{new_when}* at {new_event.venue}"
+        )
+    elif schedule_changed:
+        summary = (
+            f"*{new_event.title}* on {old_when} has been moved to "
+            f"*{new_when}* at {new_event.venue}"
+        )
+        if venue_changed:
+            summary += f" (new venue, previously {old_venue})"
+    elif venue_changed:
+        title_part = (
+            f"*{old_title}* (now *{new_event.title}*)"
+            if title_changed
+            else f"*{new_event.title}*"
+        )
+        summary = (
+            f"{title_part} on {new_when} has changed venue from "
+            f"{old_venue} to *{new_event.venue}*"
+        )
+    elif title_changed:
+        summary = (
+            f"*{old_title}* on {new_when} at {new_event.venue} "
+            f"has been renamed to *{new_event.title}*"
+        )
+    else:
+        summary = (
+            f"details for *{new_event.title}* on {new_when} at "
+            f"{new_event.venue} have been updated"
+        )
+
+    return (
+        f"Hi {preferred_name}, {summary}. "
+        "Please respond to the new availability poll below."
+    )
+
+
+def build_event_cancelled_text(
+    *,
+    preferred_name: str,
+    event: ScheduledEvent,
+) -> str:
+    """Clear WhatsApp notice when an event is deleted after invites were sent."""
+    when_str = format_date_and_time(event.starts_at, event.ends_at)
+    return (
+        f"Hi {preferred_name}, *{event.title}* on {when_str} at {event.venue} "
+        "has been cancelled. Apologies for any inconvenience."
+    )
+
+
 def queue_event_invite(
-    db: Session, event: ScheduledEvent, person: Person
+    db: Session,
+    event: ScheduledEvent,
+    person: Person,
+    *,
+    dedupe_suffix: str | None = None,
 ) -> OutboundMessage | None:
     """Queue one invite. Returns ``None`` when one already exists.
 
     The UNIQUE dedupe key is the real guard - this check just avoids a pointless
     IntegrityError on the common path.
     """
-    key = invite_dedupe_key(event.id, person.id)
+    key = invite_dedupe_key(event.id, person.id, suffix=dedupe_suffix)
     existing = db.scalar(
         select(OutboundMessage).where(OutboundMessage.dedupe_key == key)
     )
@@ -61,6 +151,70 @@ def queue_event_invite(
         status="queued",
         to_wa_id=wa_id,
         payload=payload,
+    )
+    db.add(message)
+    return message
+
+
+def queue_event_update(
+    db: Session,
+    event: ScheduledEvent,
+    person: Person,
+    *,
+    change_text: str,
+    dedupe_suffix: str,
+) -> OutboundMessage | None:
+    """Queue a free-text update notice when a previously-invited event changes."""
+    key = f"event_update:{event.id}:person:{person.id}:{dedupe_suffix}"[:255]
+    existing = db.scalar(
+        select(OutboundMessage).where(OutboundMessage.dedupe_key == key)
+    )
+    if existing is not None:
+        return None
+
+    wa_id = to_wa_id(person.phone_e164)
+    message = OutboundMessage(
+        person_id=person.id,
+        event_id=event.id,
+        kind="event_update",
+        dedupe_key=key,
+        status="queued",
+        to_wa_id=wa_id,
+        payload=templates.free_text(wa_id, change_text),
+    )
+    db.add(message)
+    return message
+
+
+def queue_event_cancelled(
+    db: Session,
+    event_id: int,
+    person: Person,
+    *,
+    cancel_text: str,
+    dedupe_suffix: str,
+) -> OutboundMessage | None:
+    """Queue a cancellation notice for an event being deleted.
+
+    ``event_id`` is stored as ``None`` so the audit record in ``outbound_messages``
+    survives the ``ON DELETE CASCADE`` on ``scheduled_events``.
+    """
+    key = f"event_cancelled:{event_id}:person:{person.id}:{dedupe_suffix}"[:255]
+    existing = db.scalar(
+        select(OutboundMessage).where(OutboundMessage.dedupe_key == key)
+    )
+    if existing is not None:
+        return None
+
+    wa_id = to_wa_id(person.phone_e164)
+    message = OutboundMessage(
+        person_id=person.id,
+        event_id=None,
+        kind="event_cancelled",
+        dedupe_key=key,
+        status="queued",
+        to_wa_id=wa_id,
+        payload=templates.free_text(wa_id, cancel_text),
     )
     db.add(message)
     return message

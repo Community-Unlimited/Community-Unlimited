@@ -5,13 +5,14 @@ from __future__ import annotations
 from datetime import datetime
 
 from fastapi import APIRouter, HTTPException, Query, status
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select
 
 from app.deps import CurrentStaff, DbSession
 from app.models import (
     Enrollment,
     EventAcknowledgment,
     Module,
+    OutboundMessage,
     Pathway,
     Person,
     Qualification,
@@ -25,6 +26,7 @@ from app.schemas import (
     EnrollmentOut,
     EnrollRequest,
     EventCreate,
+    EventDeleteOut,
     EventOut,
     EventUpdate,
     InviteRequest,
@@ -34,6 +36,31 @@ from app.services.calendar import SG_PUBLIC_HOLIDAYS, SGT
 from app.whatsapp import outbox
 
 router = APIRouter(prefix="/api", tags=["academy"])
+
+_SENT_MESSAGE_STATUSES = ("sent", "delivered", "read")
+
+
+def _has_whatsapp_consent(person: Person) -> bool:
+    return any(
+        c.consent_type == "whatsapp_messaging" and c.granted for c in person.consents
+    )
+
+
+def _previously_invited_people(db: DbSession, event_id: int) -> list[Person]:
+    person_ids = list(
+        db.scalars(
+            select(func.distinct(OutboundMessage.person_id)).where(
+                OutboundMessage.event_id == event_id,
+                OutboundMessage.kind == "event_invite",
+                OutboundMessage.status.in_(_SENT_MESSAGE_STATUSES),
+            )
+        )
+    )
+    if not person_ids:
+        return []
+    return list(
+        db.scalars(select(Person).where(Person.id.in_(person_ids)).order_by(Person.id))
+    )
 
 
 def _event_out(db: DbSession, event: ScheduledEvent) -> EventOut:
@@ -47,6 +74,16 @@ def _event_out(db: DbSession, event: ScheduledEvent) -> EventOut:
     invited = db.scalar(
         select(func.count(Enrollment.id)).where(Enrollment.event_id == event.id)
     ) or 0
+    invites_sent = (
+        db.scalar(
+            select(func.count(func.distinct(OutboundMessage.person_id))).where(
+                OutboundMessage.event_id == event.id,
+                OutboundMessage.kind == "event_invite",
+                OutboundMessage.status.in_(_SENT_MESSAGE_STATUSES),
+            )
+        )
+        or 0
+    )
     replied = sum(acks.values())
 
     out = EventOut.model_validate(event)
@@ -57,6 +94,7 @@ def _event_out(db: DbSession, event: ScheduledEvent) -> EventOut:
     out.acknowledged_no = acks.get("no", 0)
     out.acknowledged_maybe = acks.get("maybe", 0)
     out.awaiting_reply = max(0, invited - replied)
+    out.invites_sent_count = invites_sent
     return out
 
 
@@ -167,15 +205,111 @@ def update_event(
     if event is None:
         raise HTTPException(status_code=404, detail="event not found")
 
-    for field, value in payload.model_dump(exclude_unset=True).items():
+    old_title = event.title
+    old_venue = event.venue
+    old_starts_at = event.starts_at
+    old_ends_at = event.ends_at
+
+    updates = payload.model_dump(exclude_unset=True)
+    notify_users = bool(updates.pop("notify_users", True))
+
+    if "module_code" in updates:
+        raw_code = updates.pop("module_code")
+        if raw_code:
+            module = db.scalar(select(Module).where(Module.code == raw_code.upper()))
+            if module is None:
+                raise HTTPException(status_code=422, detail=f"unknown module {raw_code}")
+            event.module_id = module.id
+            event.assessment_required = module.assessment_required
+        else:
+            event.module_id = None
+
+    for field, value in updates.items():
         if isinstance(value, datetime) and value.tzinfo is None:
             raise HTTPException(
                 status_code=422, detail=f"{field} needs a timezone offset"
             )
         setattr(event, field, value)
 
+    if event.kind != "training":
+        event.module_id = None
+
     if event.ends_at <= event.starts_at:
         raise HTTPException(status_code=422, detail="ends_at must be after starts_at")
+
+    local_date = event.starts_at.astimezone(SGT).date()
+    if event.kind == "training" and local_date in SG_PUBLIC_HOLIDAYS:
+        raise HTTPException(
+            status_code=422,
+            detail=f"{local_date:%d %b %Y} is a public holiday - no training is scheduled",
+        )
+
+    if event.status in ("open", "full"):
+        event.status = "full" if event.seats_taken >= event.capacity else "open"
+
+    details_changed = (
+        event.title != old_title
+        or event.venue != old_venue
+        or event.starts_at != old_starts_at
+        or event.ends_at != old_ends_at
+    )
+
+    renotified_people = 0
+    if details_changed:
+        # Refresh any unsent queued invites silently so they carry the latest info.
+        queued_invites = list(
+            db.scalars(
+                select(OutboundMessage).where(
+                    OutboundMessage.event_id == event.id,
+                    OutboundMessage.kind == "event_invite",
+                    OutboundMessage.status == "queued",
+                )
+            )
+        )
+        for queued in queued_invites:
+            person = queued.person
+            queued.cancel()
+            db.flush()
+            if _has_whatsapp_consent(person):
+                outbox.queue_event_invite(db, event, person)
+
+        if notify_users:
+            invited_people = _previously_invited_people(db, event.id)
+            if invited_people:
+                # Reset old RSVPs so participants re-confirm for the updated schedule/details.
+                db.execute(
+                    delete(EventAcknowledgment).where(
+                        EventAcknowledgment.event_id == event.id
+                    )
+                )
+                batch = utcnow().strftime("%Y%m%d%H%M%S%f")
+                for person in invited_people:
+                    if not _has_whatsapp_consent(person):
+                        continue
+                    change_text = outbox.build_event_change_text(
+                        preferred_name=person.preferred_name,
+                        old_title=old_title,
+                        old_starts_at=old_starts_at,
+                        old_ends_at=old_ends_at,
+                        old_venue=old_venue,
+                        new_event=event,
+                    )
+                    notice_msg = outbox.queue_event_update(
+                        db,
+                        event,
+                        person,
+                        change_text=change_text,
+                        dedupe_suffix=batch,
+                    )
+                    if notice_msg is not None:
+                        db.flush()
+                    poll_msg = outbox.queue_event_invite(
+                        db, event, person, dedupe_suffix=f"edit-{batch}"
+                    )
+                    if poll_msg is not None:
+                        db.flush()
+                    if notice_msg is not None or poll_msg is not None:
+                        renotified_people += 1
 
     audit.record(
         db,
@@ -183,11 +317,99 @@ def update_event(
         entity_type="scheduled_event",
         entity_id=event.id,
         actor=user,
-        detail=payload.model_dump(exclude_unset=True, mode="json"),
+        summary=f"updated {event.title!r}"
+        + (f"; renotified {renotified_people} participant(s)" if renotified_people else ""),
+        detail={
+            **payload.model_dump(exclude_unset=True, mode="json"),
+            "renotified_people": renotified_people,
+        },
     )
     db.commit()
+
+    failed_count = 0
+    if renotified_people > 0:
+        flush_result = outbox.flush(db)
+        failed_count = flush_result["failed"]
+
     db.refresh(event)
-    return _event_out(db, event)
+    out = _event_out(db, event)
+    out.renotified_count = renotified_people
+    out.notification_failed_count = failed_count
+    return out
+
+
+@router.delete("/events/{event_id}", response_model=EventDeleteOut)
+def delete_event(
+    event_id: int, db: DbSession, user: CurrentStaff
+) -> EventDeleteOut:
+    event = db.get(ScheduledEvent, event_id)
+    if event is None:
+        raise HTTPException(status_code=404, detail="event not found")
+
+    invited_people = _previously_invited_people(db, event.id)
+    queued_messages = list(
+        db.scalars(
+            select(OutboundMessage).where(
+                OutboundMessage.event_id == event.id,
+                OutboundMessage.status == "queued",
+            )
+        )
+    )
+    for queued in queued_messages:
+        queued.cancel()
+
+    notified_people = 0
+    if invited_people:
+        batch = utcnow().strftime("%Y%m%d%H%M%S%f")
+        for person in invited_people:
+            if not _has_whatsapp_consent(person):
+                continue
+            cancel_text = outbox.build_event_cancelled_text(
+                preferred_name=person.preferred_name,
+                event=event,
+            )
+            if (
+                outbox.queue_event_cancelled(
+                    db,
+                    event.id,
+                    person,
+                    cancel_text=cancel_text,
+                    dedupe_suffix=batch,
+                )
+                is not None
+            ):
+                notified_people += 1
+
+    audit.record(
+        db,
+        action="event.deleted",
+        entity_type="scheduled_event",
+        entity_id=event.id,
+        actor=user,
+        summary=f"deleted {event.kind} event {event.title!r}"
+        + (f"; notified {notified_people} participant(s)" if notified_people else ""),
+        detail={
+            "title": event.title,
+            "venue": event.venue,
+            "starts_at": event.starts_at.isoformat(),
+            "ends_at": event.ends_at.isoformat(),
+            "notified_people": notified_people,
+        },
+    )
+    db.delete(event)
+    db.commit()
+
+    failed_count = 0
+    if notified_people > 0:
+        flush_result = outbox.flush(db)
+        failed_count = flush_result["failed"]
+
+    return EventDeleteOut(
+        deleted=True,
+        event_id=event_id,
+        notified_count=notified_people,
+        failed_count=failed_count,
+    )
 
 
 @router.get("/events/{event_id}/enrollments", response_model=list[EnrollmentOut])
@@ -330,11 +552,7 @@ def invite(
 
     queued = skipped_no_consent = 0
     for person in people:
-        consented = any(
-            c.consent_type == "whatsapp_messaging" and c.granted
-            for c in person.consents
-        )
-        if not consented:
+        if not _has_whatsapp_consent(person):
             skipped_no_consent += 1
             continue
         if outbox.queue_event_invite(db, event, person) is not None:
