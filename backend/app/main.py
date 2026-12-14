@@ -21,7 +21,9 @@ from app.api import (
     routes_assets,
     routes_auth,
     routes_dev,
+    routes_feedback,
     routes_launch,
+    routes_passport,
     routes_people,
     routes_public,
     routes_whatsapp,
@@ -73,6 +75,8 @@ def create_app() -> FastAPI:
 
     app.include_router(routes_auth.router)
     app.include_router(routes_public.router)
+    app.include_router(routes_passport.router)
+    app.include_router(routes_feedback.router)
     app.include_router(routes_people.router)
     app.include_router(routes_academy.router)
     app.include_router(routes_assets.router)

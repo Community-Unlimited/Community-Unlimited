@@ -17,6 +17,7 @@ from app.schemas import (
     RegistrationRequest,
     TierOut,
 )
+from app.services.feedback import build_feedback_summary, person_priority_sort_key
 from app.services.launch_control import deployable_person_ids
 from app.services.qualification import evaluate_tier
 
@@ -34,13 +35,14 @@ def list_people(
         description="Return only people missing this module code, e.g. CB4. "
         "Answers 27.2: 'who is missing only one CB module?'",
     ),
-    sort: Literal["name", "newest", "oldest"] = Query(default="name"),
+    sort: Literal["name", "newest", "oldest", "priority"] = Query(default="name"),
     limit: int = Query(default=200, le=5000),
 ) -> list[PersonDetailOut]:
     stmt = select(Person).options(
         selectinload(Person.interests),
         selectinload(Person.availability),
         selectinload(Person.consents),
+        selectinload(Person.feedback_entries),
     )
     if sort == "newest":
         stmt = stmt.order_by(Person.created_at.desc(), Person.id.desc())
@@ -73,7 +75,16 @@ def list_people(
             continue
         detail = PersonDetailOut.model_validate(person)
         detail.tier = TierOut(**tier.as_dict)  # type: ignore[arg-type]
+        detail.feedback_summary = build_feedback_summary(person.feedback_entries)
         out.append(detail)
+    if sort == "priority":
+        out.sort(
+            key=lambda d: person_priority_sort_key(
+                d.feedback_summary or build_feedback_summary([]),
+                d.created_at,
+                d.preferred_name,
+            )
+        )
     return out
 
 
@@ -84,6 +95,7 @@ def get_person(person_id: int, db: DbSession, _user: CurrentStaff) -> PersonDeta
         raise HTTPException(status_code=404, detail="person not found")
     detail = PersonDetailOut.model_validate(person)
     detail.tier = TierOut(**evaluate_tier(db, person).as_dict)  # type: ignore[arg-type]
+    detail.feedback_summary = build_feedback_summary(person.feedback_entries)
     return detail
 
 
@@ -106,6 +118,7 @@ def register_on_behalf(
 
     detail = PersonDetailOut.model_validate(person)
     detail.tier = TierOut(**evaluate_tier(db, person).as_dict)  # type: ignore[arg-type]
+    detail.feedback_summary = build_feedback_summary(person.feedback_entries)
     return detail
 
 
@@ -128,6 +141,7 @@ def set_disciple_status(
 
     detail = PersonDetailOut.model_validate(person)
     detail.tier = TierOut(**evaluate_tier(db, person).as_dict)  # type: ignore[arg-type]
+    detail.feedback_summary = build_feedback_summary(person.feedback_entries)
     return detail
 
 

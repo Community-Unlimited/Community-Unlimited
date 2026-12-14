@@ -61,6 +61,156 @@ export interface Person {
   availability?: AvailabilitySlot[];
   consents?: ConsentRecord[];
   tier: Tier | null;
+  feedback_summary?: PersonFeedbackSummary | null;
+}
+
+export interface SessionFeedbackEntry {
+  id: number;
+  person_id: number;
+  event_id: number | null;
+  module_code: string;
+  next_module_code: string | null;
+  session_enjoyment: "loved" | "good" | "okay";
+  wants_more_kopi: "yes" | "maybe" | "no";
+  wants_to_volunteer: "yes" | "maybe" | "no";
+  keen_to_be_contacted: boolean;
+  comments: string | null;
+  submitted_at: string;
+}
+
+export interface PersonFeedbackSummary {
+  feedback_count: number;
+  keen_for_next: boolean;
+  keen_target_module: string | null;
+  wants_to_volunteer: "yes" | "maybe" | "no" | null;
+  wants_more_kopi: "yes" | "maybe" | "no" | null;
+  priority_tier: "keen" | "standard" | "declined";
+  latest_feedback: SessionFeedbackEntry | null;
+  feedback_entries: SessionFeedbackEntry[];
+}
+
+export interface PassportUpcomingEvent {
+  id: number;
+  title: string;
+  venue: string;
+  starts_at: string;
+  ends_at: string;
+}
+
+export interface PassportStamp {
+  code: string;
+  name: string;
+  display_title: string | null;
+  sequence: number;
+  kind: string;
+  required_for_deployment: boolean;
+  status: "approved" | "pending_approval" | "enrolled" | "next" | "locked";
+  achieved_at: string | null;
+  approved_at: string | null;
+  upcoming_event: PassportUpcomingEvent | null;
+  feedback_submitted: boolean;
+  feedback_keen: boolean | null;
+}
+
+export interface PassportEnrollment {
+  enrollment_id: number;
+  event_id: number;
+  title: string;
+  kind: string;
+  module_code: string | null;
+  venue: string;
+  starts_at: string;
+  ends_at: string;
+  status: string;
+  attended_at: string | null;
+  feedback_submitted: boolean;
+  feedback_keen: boolean | null;
+}
+
+export interface PassportData {
+  person_id: number;
+  member_code: string;
+  preferred_name: string;
+  phone_masked: string;
+  registered_at: string;
+  interests: string[];
+  tier: Tier;
+  core_progress: {
+    completed: number;
+    total: number;
+    percent: number;
+  };
+  stamps: PassportStamp[];
+  enrollments: PassportEnrollment[];
+  feedback_entries: SessionFeedbackEntry[];
+  priority_status: {
+    keen_for_next: boolean;
+    target_module: string | null;
+    wants_to_volunteer: string | null;
+    message: string;
+  };
+}
+
+export interface PassportLookupResponse {
+  passport_token: string;
+  passport: PassportData;
+}
+
+export interface PublicEventInfo {
+  id: number;
+  title: string;
+  kind: string;
+  module_code: string;
+  module_name: string;
+  venue: string;
+  starts_at: string;
+  ends_at: string;
+  next_module_code: string | null;
+  next_module_name: string | null;
+}
+
+export interface SessionFeedbackResponse {
+  feedback: SessionFeedbackEntry;
+  passport_token: string;
+  priority_banner: string;
+}
+
+export interface FeedbackQueueItem {
+  feedback_id: number;
+  person_id: number;
+  member_code: string;
+  preferred_name: string;
+  full_name: string | null;
+  phone_e164: string;
+  preferred_language: string;
+  whatsapp_consent: boolean;
+  tier: Tier;
+  event_id: number | null;
+  module_code: string;
+  next_module_code: string | null;
+  session_enjoyment: string;
+  wants_more_kopi: string;
+  wants_to_volunteer: string;
+  keen_to_be_contacted: boolean;
+  comments: string | null;
+  submitted_at: string;
+  priority_group: "keen" | "not_keen";
+  priority_rank: number;
+}
+
+export interface FeedbackQueueSummary {
+  total_responses: number;
+  keen_count: number;
+  not_keen_count: number;
+  volunteer_yes: number;
+  volunteer_maybe: number;
+  more_kopi_yes: number;
+  by_module: Record<string, { total: number; keen: number }>;
+}
+
+export interface FeedbackQueueResponse {
+  summary: FeedbackQueueSummary;
+  items: FeedbackQueueItem[];
 }
 
 export interface ScheduledEvent {

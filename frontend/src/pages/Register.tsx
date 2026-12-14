@@ -12,9 +12,11 @@
  */
 
 import { useRef, useState } from "react";
-import { post } from "../api/client";
+import { Link, useLocation } from "react-router-dom";
+import { post, setPassportToken } from "../api/client";
 import type { Person, Tier } from "../api/types";
 import { Brand } from "../App";
+import { ArrowRightIcon } from "../components/icons";
 import { Banner, Button, Field, SectionTitle } from "../components/ui";
 
 const registerCardClass =
@@ -53,6 +55,7 @@ interface RegistrationResult {
   already_registered: boolean;
   person: Person | null;
   tier: Tier | null;
+  passport_token?: string | null;
   message: string;
 }
 
@@ -189,14 +192,24 @@ function HighFiveIllustration() {
   );
 }
 
+interface RegisterLocationState {
+  prefillPhone?: string;
+  prefillNric?: string;
+  fromUnregistered?: boolean;
+  returnTo?: string;
+  returnModule?: string;
+}
+
 export default function Register() {
+  const location = useLocation();
+  const navState = (location.state as RegisterLocationState | null) ?? null;
   const formTopRef = useRef<HTMLDivElement>(null);
   const [step, setStep] = useState<StepId>(1);
 
   const [name, setName] = useState("");
   const [fullName, setFullName] = useState("");
-  const [nricLast4, setNricLast4] = useState("");
-  const [phone, setPhone] = useState("");
+  const [nricLast4, setNricLast4] = useState(navState?.prefillNric ?? "");
+  const [phone, setPhone] = useState(navState?.prefillPhone ?? "");
   const [ageBand, setAgeBand] = useState("");
   const [language, setLanguage] = useState("en");
   const [writtenLanguages, setWrittenLanguages] = useState<string[]>([]);
@@ -318,6 +331,7 @@ export default function Register() {
   }
 
   function resetForm() {
+    setPassportToken(null);
     setDone(null);
     setStep(1);
     setName("");
@@ -408,6 +422,9 @@ export default function Register() {
         assisted_registration: false,
         assisted_by: null,
       });
+      if (result.passport_token) {
+        setPassportToken(result.passport_token);
+      }
       setDone(result);
     } catch (err) {
       setError((err as Error).message);
@@ -459,7 +476,32 @@ export default function Register() {
               </div>
             )}
 
-            <div className="mt-7 flex flex-wrap gap-3">
+            <div className="mt-7 flex flex-wrap items-center gap-3">
+              {navState?.returnTo && navState.returnTo !== "/passport" ? (
+                <>
+                  <Link
+                    to={navState.returnTo}
+                    className="tap-target inline-flex items-center justify-center gap-2 rounded-xl bg-cu-orange px-5 py-3 text-[1.0625rem] font-bold text-cu-emerald-ink shadow-[0_6px_18px_rgba(234,92,42,0.22)] transition hover:brightness-110"
+                  >
+                    Continue to {navState.returnModule ?? "Session"} 2-Min Feedback
+                    <ArrowRightIcon className="size-4" />
+                  </Link>
+                  <Link
+                    to="/passport"
+                    className="tap-target inline-flex items-center justify-center rounded-xl border border-cu-border-strong bg-cu-mist px-4 py-3 text-sm font-bold text-cu-teal-ink transition hover:bg-cu-teal-tint"
+                  >
+                    Open My Passport
+                  </Link>
+                </>
+              ) : (
+                <Link
+                  to="/passport"
+                  className="tap-target inline-flex items-center justify-center gap-2 rounded-xl bg-cu-orange px-5 py-3 text-[1.0625rem] font-bold text-cu-emerald-ink shadow-[0_6px_18px_rgba(234,92,42,0.22)] transition hover:brightness-110"
+                >
+                  Open My Kopinity Passport
+                  <ArrowRightIcon className="size-4" />
+                </Link>
+              )}
               <Button
                 variant="ghost"
                 onClick={resetForm}
@@ -493,7 +535,16 @@ export default function Register() {
                 Join Community Unlimited
               </h1>
               <p className="mt-1 text-sm text-cu-body-text">
-                Age-friendly registration · Takes about 2 minutes
+                Signed up via PA? Complete this 2-minute event registration to
+                unlock your Kopinity Passport.
+              </p>
+              <p className="mt-2 text-sm">
+                <Link
+                  to="/passport"
+                  className="font-bold text-cu-teal-ink underline underline-offset-4 hover:text-cu-emerald"
+                >
+                  Already registered? Open My Kopinity Passport →
+                </Link>
               </p>
             </div>
             <HighFiveIllustration />
@@ -560,6 +611,19 @@ export default function Register() {
       </div>
 
       <form onSubmit={submit} noValidate className="mt-5 space-y-6">
+        {navState?.fromUnregistered && (
+          <div
+            role="status"
+            className="rounded-xl border border-cu-teal-edge bg-cu-teal-tint px-4 py-3.5 text-cu-body font-semibold text-cu-teal-ink"
+          >
+            We didn&apos;t find your number in Kopinity yet — complete this
+            quick 2-minute event registration to unlock your Passport
+            {navState.returnModule
+              ? ` and continue to ${navState.returnModule} feedback`
+              : ""}
+            . We&apos;ve pre-filled your mobile number and NRIC below.
+          </div>
+        )}
         {error && <Banner tone="red">{error}</Banner>}
 
         {/* STEP 1: Identity & Contact */}

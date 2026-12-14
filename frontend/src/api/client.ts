@@ -4,6 +4,7 @@
  */
 
 const TOKEN_KEY = "cuos.token";
+const PASSPORT_TOKEN_KEY = "cuos.passport_token";
 
 /**
  * Where the API lives.
@@ -26,6 +27,15 @@ export function getToken(): string | null {
 export function setToken(token: string | null): void {
   if (token) localStorage.setItem(TOKEN_KEY, token);
   else localStorage.removeItem(TOKEN_KEY);
+}
+
+export function getPassportToken(): string | null {
+  return localStorage.getItem(PASSPORT_TOKEN_KEY);
+}
+
+export function setPassportToken(token: string | null): void {
+  if (token) localStorage.setItem(PASSPORT_TOKEN_KEY, token);
+  else localStorage.removeItem(PASSPORT_TOKEN_KEY);
 }
 
 export class ApiError extends Error {
@@ -96,3 +106,61 @@ export const post = <T,>(path: string, body?: unknown) =>
 export const patch = <T,>(path: string, body?: unknown) =>
   api<T>(path, { method: "PATCH", body: body ? JSON.stringify(body) : undefined });
 export const del = <T,>(path: string) => api<T>(path, { method: "DELETE" });
+
+/**
+ * Separate fetch helper for resident-facing Passport & Feedback endpoints.
+ * Uses only the scoped member passport token so staff sessions are never
+ * mixed with or cleared by resident flows.
+ */
+export async function passportApi<T>(
+  path: string,
+  init: RequestInit = {},
+): Promise<T> {
+  const headers = new Headers(init.headers);
+  if (init.body && !headers.has("Content-Type")) {
+    headers.set("Content-Type", "application/json");
+  }
+  const token = getPassportToken();
+  if (token) headers.set("Authorization", `Bearer ${token}`);
+
+  const response = await fetch(`${API_BASE}${path}`, { ...init, headers });
+
+  if (response.status === 401) {
+    let body: unknown = null;
+    try {
+      body = await response.json();
+    } catch {
+      /* non-JSON */
+    }
+    if (token) {
+      setPassportToken(null);
+    }
+    throw new ApiError(
+      401,
+      readDetail(body, "Please unlock your Kopinity Passport to continue."),
+    );
+  }
+
+  if (!response.ok) {
+    let body: unknown = null;
+    try {
+      body = await response.json();
+    } catch {
+      /* non-JSON */
+    }
+    throw new ApiError(
+      response.status,
+      readDetail(body, `Request failed (${response.status})`),
+    );
+  }
+
+  if (response.status === 204) return undefined as T;
+  return (await response.json()) as T;
+}
+
+export const passportGet = <T,>(path: string) => passportApi<T>(path);
+export const passportPost = <T,>(path: string, body?: unknown) =>
+  passportApi<T>(path, {
+    method: "POST",
+    body: body ? JSON.stringify(body) : undefined,
+  });

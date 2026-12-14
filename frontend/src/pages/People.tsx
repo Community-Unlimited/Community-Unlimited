@@ -34,13 +34,13 @@ const LEADERSHIP = ["CB5", "CB6", "CB7"] as const;
 const ALL_MODULES = [...CORE, ...LEADERSHIP] as const;
 
 const MODULE_TITLES: Record<string, string> = {
-  CB1: "Community Orientation & Safety",
-  CB2: "CPR/AED & Medical Escalation",
-  CB3: "Transport & Warehouse Verification",
-  CB4: "Field Deployment Practicum",
-  CB5: "Team Lead & Incident Command",
-  CB6: "Trainer & Assessment Sign-off",
-  CB7: "Zone Coordinator & Audit",
+  CB1: "Brew Techniques",
+  CB2: "Espresso Techniques",
+  CB3: "Food Safety and Ops",
+  CB4: "Deployment and Advanced Skills",
+  CB5: "Team Leader Training",
+  CB6: "Precinct Leader Training",
+  CB7: "Zone Leader Training",
 };
 
 const HEALTH_LABELS: Record<string, string> = {
@@ -67,8 +67,14 @@ const MOBILITY_LABELS: Record<string, string> = {
   walking_aid: "Walking Aid",
 };
 
-type FilterTab = "all" | "needs_approval" | "deployable" | "in_training";
-type SortOption = "needs_action" | "name_asc" | "most_qualified" | "newest";
+type FilterTab = "all" | "keen" | "needs_approval" | "deployable" | "in_training";
+type SortOption = "priority" | "needs_action" | "name_asc" | "most_qualified" | "newest";
+
+const PRIORITY_TIER_RANK: Record<string, number> = {
+  keen: 0,
+  standard: 1,
+  declined: 2,
+};
 
 function getInitials(name: string): string {
   const parts = name.trim().split(/\s+/).filter(Boolean);
@@ -202,10 +208,12 @@ export default function People() {
 
   const counts = useMemo(() => {
     const list = people.data ?? [];
+    let keen = 0;
     let needsApproval = 0;
     let deployable = 0;
     let inTraining = 0;
     for (const p of list) {
+      if (p.feedback_summary?.keen_for_next) keen += 1;
       const hasPending =
         pendingByPerson.has(p.id) || (p.tier?.pending_approval?.length ?? 0) > 0;
       if (hasPending) needsApproval += 1;
@@ -214,6 +222,7 @@ export default function People() {
     }
     return {
       all: list.length,
+      keen,
       needsApproval,
       deployable,
       inTraining,
@@ -230,6 +239,7 @@ export default function People() {
         (person.tier?.pending_approval?.length ?? 0) > 0;
       const isDeployable = Boolean(person.tier?.deployable);
 
+      if (activeTab === "keen" && !person.feedback_summary?.keen_for_next) return false;
       if (activeTab === "needs_approval" && !hasPending) return false;
       if (activeTab === "deployable" && !isDeployable) return false;
       if (activeTab === "in_training" && (isDeployable || hasPending))
@@ -257,6 +267,12 @@ export default function People() {
     });
 
     return [...filtered].sort((a, b) => {
+      if (sortBy === "priority") {
+        const aRank = PRIORITY_TIER_RANK[a.feedback_summary?.priority_tier ?? "standard"] ?? 1;
+        const bRank = PRIORITY_TIER_RANK[b.feedback_summary?.priority_tier ?? "standard"] ?? 1;
+        if (aRank !== bRank) return aRank - bRank;
+        return a.preferred_name.localeCompare(b.preferred_name);
+      }
       if (sortBy === "name_asc") {
         return a.preferred_name.localeCompare(b.preferred_name);
       }
@@ -307,6 +323,20 @@ export default function People() {
             onClick={() => setActiveTab("all")}
             label="All"
             count={counts.all}
+          />
+          <FilterPill
+            active={activeTab === "keen"}
+            onClick={() => setActiveTab("keen")}
+            label="Keen Priority"
+            count={counts.keen}
+            tone="green"
+            icon={
+              <CheckCircleIcon
+                className={`size-3.5 ${
+                  activeTab === "keen" ? "text-white" : "text-emerald-300"
+                }`}
+              />
+            }
           />
           <FilterPill
             active={activeTab === "needs_approval"}
@@ -447,6 +477,7 @@ export default function People() {
                 className="rounded-xl border border-cu-border-strong bg-cu-surface px-3 py-1.5 text-xs font-semibold text-cu-ink focus:border-cu-teal-ink focus:outline-none sm:text-sm"
               >
                 <option value="needs_action">Needs Action First</option>
+                <option value="priority">Priority (Keen First)</option>
                 <option value="name_asc">Name (A–Z)</option>
                 <option value="most_qualified">Most Qualified</option>
                 <option value="newest">Newest First</option>
@@ -555,8 +586,28 @@ export default function People() {
                   </div>
                 </div>
 
-                {(mobilityBadge || person.has_health_conditions) && (
+                {(mobilityBadge ||
+                  person.has_health_conditions ||
+                  person.feedback_summary?.feedback_count) && (
                   <div className="mt-2.5 flex flex-wrap gap-1.5">
+                    {person.feedback_summary?.keen_for_next && (
+                      <span className="rounded-md border border-cu-green/35 bg-cu-green-tint px-2 py-0.5 text-[11px] font-bold text-cu-green">
+                        ★ Keen
+                        {person.feedback_summary.keen_target_module
+                          ? ` for ${person.feedback_summary.keen_target_module}`
+                          : " — Contact First"}
+                      </span>
+                    )}
+                    {person.feedback_summary?.priority_tier === "declined" && (
+                      <span className="rounded-md border border-cu-border bg-cu-line-soft px-2 py-0.5 text-[11px] font-semibold text-cu-body-text">
+                        Not Keen (Lower Priority)
+                      </span>
+                    )}
+                    {person.feedback_summary?.wants_to_volunteer === "yes" && (
+                      <span className="rounded-md border border-cu-teal-edge bg-cu-teal-tint px-2 py-0.5 text-[11px] font-bold text-cu-teal-ink">
+                        Kopinity Volunteer Keen
+                      </span>
+                    )}
                     {mobilityBadge && (
                       <span className="rounded-md border border-cu-amber/30 bg-cu-amber-tint px-2 py-0.5 text-[11px] font-bold text-cu-amber">
                         {mobilityBadge}
@@ -814,6 +865,47 @@ export default function People() {
                   )}
                 </div>
               )}
+
+              {selectedPerson.feedback_summary &&
+                selectedPerson.feedback_summary.feedback_entries.length > 0 && (
+                  <div className="space-y-2 rounded-xl border border-cu-teal-edge bg-cu-teal-tint/35 p-4 text-xs">
+                    <p className="font-bold uppercase tracking-[0.06em] text-cu-teal-ink">
+                      Post-Session Feedback &amp; Interest
+                    </p>
+                    {selectedPerson.feedback_summary.feedback_entries.map((fb) => (
+                      <div
+                        key={fb.id}
+                        className="rounded-lg border border-cu-line bg-white p-2.5"
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="font-bold text-cu-ink">
+                            After {fb.module_code}
+                            {fb.next_module_code ? ` → ${fb.next_module_code}` : ""}
+                          </span>
+                          <span
+                            className={`rounded-full px-2 py-0.5 text-[11px] font-bold ${
+                              fb.keen_to_be_contacted
+                                ? "bg-cu-green-tint text-cu-green"
+                                : "bg-cu-line-soft text-cu-body-text"
+                            }`}
+                          >
+                            {fb.keen_to_be_contacted
+                              ? "★ Keen — Contact Me"
+                              : "Not Keen (Below List)"}
+                          </span>
+                        </div>
+                        <p className="mt-1 text-cu-body-text">
+                          More kopi: <strong>{fb.wants_more_kopi}</strong> · Volunteer:{" "}
+                          <strong>{fb.wants_to_volunteer}</strong> · Session:{" "}
+                          <strong>{fb.session_enjoyment}</strong>
+                        </p>
+                        {fb.comments && (
+                          <p className="mt-1 text-cu-ink">“{fb.comments}”</p>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                )}
             </div>
           </div>
         </div>

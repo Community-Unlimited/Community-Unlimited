@@ -35,6 +35,7 @@ def create_access_token(subject: str, role: str) -> str:
     payload = {
         "sub": subject,
         "role": role,
+        "typ": "staff",
         "iat": now,
         "exp": now + timedelta(minutes=settings.jwt_expire_minutes),
     }
@@ -49,3 +50,31 @@ def decode_access_token(token: str) -> dict[str, Any] | None:
         )
     except jwt.PyJWTError:
         return None
+
+
+def create_passport_token(person_id: int, expires_days: int = 30) -> str:
+    """Issue a scoped, passwordless member passport token for a resident.
+
+    Distinct ``typ='passport'`` ensures a member token can never be accepted by
+    staff-authenticated endpoints.
+    """
+    settings = get_settings()
+    now = datetime.now(timezone.utc)
+    payload = {
+        "sub": f"person:{person_id}",
+        "person_id": person_id,
+        "typ": "passport",
+        "iat": now,
+        "exp": now + timedelta(days=expires_days),
+    }
+    return jwt.encode(payload, settings.jwt_secret, algorithm=settings.jwt_algorithm)
+
+
+def decode_passport_token(token: str) -> int | None:
+    payload = decode_access_token(token)
+    if payload is None or payload.get("typ") != "passport":
+        return None
+    person_id = payload.get("person_id")
+    if isinstance(person_id, bool) or not isinstance(person_id, int):
+        return None
+    return person_id

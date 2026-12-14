@@ -6,14 +6,23 @@ import {
   Route,
   Routes,
   useLocation,
+  useNavigate,
 } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { getToken, setToken } from "./api/client";
+import kopinityLogoWhite from "./assets/kopinity-logo-white.png";
+import { GridIcon } from "./components/icons";
+import PublicShell from "./components/PublicShell";
 import CommandCentre from "./pages/CommandCentre";
+import EventHub from "./pages/EventHub";
 import Events from "./pages/Events";
+import FeedbackQueue from "./pages/FeedbackQueue";
+import FitnessEvent from "./pages/FitnessEvent";
 import Login from "./pages/Login";
+import Passport from "./pages/Passport";
 import People from "./pages/People";
 import Register from "./pages/Register";
+import SessionFeedback from "./pages/SessionFeedback";
 import Signups from "./pages/Signups";
 import WhatsAppAdmin from "./pages/WhatsAppAdmin";
 
@@ -21,12 +30,13 @@ const queryClient = new QueryClient({
   defaultOptions: { queries: { retry: false, refetchOnWindowFocus: false } },
 });
 
-const NAV = [
-  { to: "/", label: "Command Centre" },
-  { to: "/signups", label: "Sign-ups" },
-  { to: "/people", label: "People & Tiers" },
-  { to: "/events", label: "Events & Academy" },
-  { to: "/whatsapp", label: "WhatsApp" },
+const KOPINITY_NAV = [
+  { to: "/kopinity", label: "Command Centre" },
+  { to: "/kopinity/signups", label: "Sign-ups" },
+  { to: "/kopinity/people", label: "People & Tiers" },
+  { to: "/kopinity/events", label: "Events & Academy" },
+  { to: "/kopinity/feedback", label: "Feedback & Queue" },
+  { to: "/kopinity/whatsapp", label: "WhatsApp" },
 ];
 
 /**
@@ -63,6 +73,25 @@ export function Brand({
   );
 }
 
+/**
+ * The Kopinity workspace lockup for the emerald administration header.
+ */
+function KopinityBrand({ section }: { section: string }) {
+  return (
+    <span className="flex flex-none flex-col justify-center">
+      <img
+        src={kopinityLogoWhite}
+        alt="Kopinity"
+        className="h-6 w-auto max-w-[136px] object-contain object-left sm:h-7 sm:max-w-[160px]"
+      />
+      <span className="mt-1 text-[11px] font-medium leading-none text-cu-teal-edge/90">
+        by Community Unlimited
+        <span className="hidden sm:inline"> · {section}</span>
+      </span>
+    </span>
+  );
+}
+
 function Shell({
   children,
   onSignOut,
@@ -73,10 +102,14 @@ function Shell({
   const { pathname } = useLocation();
   const [menuOpen, setMenuOpen] = useState(false);
 
-  const currentNav =
-    NAV.find((item) => item.to === pathname) ?? NAV[0];
+  const inKopinity = pathname.startsWith("/kopinity");
+  const inFitness = pathname.startsWith("/fitness");
+  const inHub = pathname === "/";
 
-  const navLink = (item: (typeof NAV)[number], stacked: boolean) => {
+  const currentNav =
+    KOPINITY_NAV.find((item) => item.to === pathname) ?? KOPINITY_NAV[0];
+
+  const navLink = (item: (typeof KOPINITY_NAV)[number], stacked: boolean) => {
     const active = pathname === item.to;
     return (
       <Link
@@ -107,62 +140,167 @@ function Shell({
       </a>
 
       <header className="sticky top-0 z-30 bg-cu-emerald text-white">
-        <div className="mx-auto flex min-h-[64px] max-w-[1760px] items-center gap-3 px-4 py-2.5 sm:px-8 lg:px-11">
-          <Link
-            to="/"
-            onClick={() => setMenuOpen(false)}
-            aria-label="Command Centre"
-            className="shrink-0"
-          >
-            <Brand subtitle={currentNav.label} />
-          </Link>
+        {/* Event workspace tab bar */}
+        <div className="border-b border-white/10 bg-[#032623]">
+          <div className="mx-auto flex max-w-[1760px] items-center justify-between gap-2 px-4 sm:px-8 lg:px-11">
+            <nav
+              aria-label="Event workspaces"
+              className="flex min-w-0 items-center gap-1 py-1.5 sm:gap-1.5"
+            >
+              <Link
+                to="/"
+                onClick={() => setMenuOpen(false)}
+                aria-current={inHub ? "page" : undefined}
+                className={`tap-target inline-flex shrink-0 items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-semibold whitespace-nowrap transition sm:px-3 ${
+                  inHub
+                    ? "bg-cu-emerald text-white ring-1 ring-white/20"
+                    : "text-cu-teal-edge/90 hover:bg-white/10 hover:text-white"
+                }`}
+              >
+                <GridIcon className="hidden size-3.5 sm:inline-block" />
+                All Events
+              </Link>
 
-          <nav aria-label="Main" className="ml-4 hidden gap-1.5 lg:flex">
-            {NAV.map((item) => navLink(item, false))}
-          </nav>
+              <Link
+                to="/kopinity"
+                onClick={() => setMenuOpen(false)}
+                aria-current={inKopinity ? "page" : undefined}
+                className={`tap-target inline-flex shrink-0 items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-semibold whitespace-nowrap transition sm:gap-2 sm:px-3 ${
+                  inKopinity
+                    ? "bg-white font-bold text-cu-emerald shadow-xs"
+                    : "text-cu-teal-edge/90 hover:bg-white/10 hover:text-white"
+                }`}
+              >
+                <span
+                  aria-hidden="true"
+                  className={`size-2 rounded-full ${
+                    inKopinity ? "bg-cu-green" : "bg-emerald-400"
+                  }`}
+                />
+                Kopinity
+                <span
+                  className={`hidden text-[11px] font-medium md:inline ${
+                    inKopinity ? "text-cu-teal-ink" : "text-cu-teal-edge/75"
+                  }`}
+                >
+                  by Community Unlimited
+                </span>
+              </Link>
+
+              <Link
+                to="/fitness"
+                onClick={() => setMenuOpen(false)}
+                aria-current={inFitness ? "page" : undefined}
+                className={`tap-target inline-flex shrink-0 items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-semibold whitespace-nowrap transition sm:gap-2 sm:px-3 ${
+                  inFitness
+                    ? "bg-white font-bold text-cu-emerald shadow-xs"
+                    : "text-cu-teal-edge/90 hover:bg-white/10 hover:text-white"
+                }`}
+              >
+                Fitness
+                <span
+                  className={`rounded-full px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-[0.04em] sm:px-2 sm:text-[10px] ${
+                    inFitness
+                      ? "bg-cu-amber-tint text-cu-amber"
+                      : "bg-amber-400/20 text-amber-200"
+                  }`}
+                >
+                  Coming soon
+                </span>
+              </Link>
+            </nav>
+
+            <span className="hidden shrink-0 text-[11px] font-medium text-cu-teal-edge/75 lg:inline">
+              Community Unlimited
+            </span>
+          </div>
+        </div>
+
+        {/* Main navigation bar */}
+        <div className="mx-auto flex min-h-[64px] max-w-[1760px] items-center gap-3 px-4 py-2.5 sm:px-8 lg:px-11">
+          {inKopinity ? (
+            <Link
+              to="/kopinity"
+              onClick={() => setMenuOpen(false)}
+              aria-label="Kopinity Command Centre"
+              className="shrink-0"
+            >
+              <KopinityBrand section={currentNav.label} />
+            </Link>
+          ) : (
+            <Link
+              to="/"
+              onClick={() => setMenuOpen(false)}
+              aria-label="Community Unlimited Events"
+              className="shrink-0"
+            >
+              <Brand subtitle={inFitness ? "Fitness · Coming soon" : "Community Unlimited"} />
+            </Link>
+          )}
+
+          {inKopinity && (
+            <nav aria-label="Kopinity administration" className="ml-4 hidden gap-1.5 lg:flex">
+              {KOPINITY_NAV.map((item) => navLink(item, false))}
+            </nav>
+          )}
 
           <div className="ml-auto flex items-center gap-2">
-            <Link
-              to="/register"
-              className="inline-flex items-center gap-1 whitespace-nowrap rounded-full bg-[#1aa39a] px-3.5 py-2 text-xs font-bold text-white shadow-xs transition hover:bg-[#178f87] sm:text-sm"
-            >
-              + Add Member
-            </Link>
+            {!inFitness && (
+              <Link
+                to="/register"
+                className={`tap-target items-center gap-1 whitespace-nowrap rounded-full bg-[#1aa39a] px-3 py-2 text-xs font-bold text-white shadow-xs transition hover:bg-[#178f87] sm:px-3.5 sm:text-sm ${
+                  inKopinity ? "inline-flex" : "hidden sm:inline-flex"
+                }`}
+              >
+                + Add Member
+              </Link>
+            )}
 
             <button
               type="button"
               onClick={onSignOut}
-              className="hidden whitespace-nowrap rounded-full border border-white/20 bg-white/10 px-3.5 py-2 text-xs font-semibold text-cu-teal-edge transition hover:bg-white/20 hover:text-white lg:inline-flex"
+              className={`tap-target whitespace-nowrap rounded-full border border-white/20 bg-white/10 px-3.5 py-2 text-xs font-semibold text-cu-teal-edge transition hover:bg-white/20 hover:text-white ${
+                inKopinity ? "hidden lg:inline-flex items-center" : "inline-flex items-center"
+              }`}
             >
               Sign out
             </button>
 
-            <button
-              type="button"
-              onClick={() => setMenuOpen((v) => !v)}
-              aria-expanded={menuOpen}
-              aria-controls="mobile-menu"
-              aria-label={menuOpen ? "Close navigation menu" : "Open navigation menu"}
-              className="tap-target inline-flex items-center gap-1.5 rounded-full border border-white/20 bg-white/10 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-white/20 lg:hidden"
-            >
-              <span aria-hidden="true" className="text-base leading-none">
-                {menuOpen ? "✕" : "☰"}
-              </span>
-              Menu
-            </button>
+            {inKopinity && (
+              <button
+                type="button"
+                onClick={() => setMenuOpen((v) => !v)}
+                aria-expanded={menuOpen}
+                aria-controls="mobile-menu"
+                aria-label={menuOpen ? "Close navigation menu" : "Open navigation menu"}
+                className="tap-target inline-flex items-center gap-1.5 rounded-full border border-white/20 bg-white/10 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-white/20 lg:hidden"
+              >
+                <span aria-hidden="true" className="text-base leading-none">
+                  {menuOpen ? "✕" : "☰"}
+                </span>
+                Menu
+              </button>
+            )}
           </div>
         </div>
 
-        {/* Mobile slide-down navigation sheet */}
-        {menuOpen && (
+        {/* Mobile slide-down navigation sheet (Kopinity administration) */}
+        {inKopinity && menuOpen && (
           <div
             id="mobile-menu"
             className="border-t border-white/10 bg-[#032623] px-4 pb-5 pt-3 sm:px-8 lg:hidden"
           >
             <nav aria-label="Mobile" className="flex flex-col gap-1.5">
-              {NAV.map((item) => navLink(item, true))}
+              {KOPINITY_NAV.map((item) => navLink(item, true))}
             </nav>
             <div className="mt-4 flex flex-col gap-2 border-t border-white/10 pt-4">
+              <Link
+                to="/passport"
+                onClick={() => setMenuOpen(false)}
+                className="tap-target flex items-center justify-center rounded-xl border border-white/20 bg-white/5 py-2.5 text-sm font-semibold text-cu-teal-edge hover:bg-white/10 hover:text-white"
+              >
+                Member Passport (Public)
+              </Link>
               <Link
                 to="/register"
                 onClick={() => setMenuOpen(false)}
@@ -192,49 +330,100 @@ function Shell({
   );
 }
 
-export default function App() {
+function AppRoutes() {
+  const navigate = useNavigate();
   const [signedIn, setSignedIn] = useState<boolean>(() => Boolean(getToken()));
+
+  function handleSignedIn() {
+    setSignedIn(true);
+    navigate("/", { replace: true });
+  }
 
   function signOut() {
     setToken(null);
     setSignedIn(false);
+    navigate("/", { replace: true });
   }
 
   return (
+    <Routes>
+      {/* Public — no sign-in. This is what a resident sees. */}
+      <Route
+        path="/passport"
+        element={
+          <PublicShell>
+            <Passport />
+          </PublicShell>
+        }
+      />
+      <Route
+        path="/register"
+        element={
+          <PublicShell>
+            <Register />
+          </PublicShell>
+        }
+      />
+      {/* QR-triggered session feedback routes (gated inside personal Passport) */}
+      {(["CB1", "CB2", "CB3", "CB4", "CB5", "CB6", "CB7", "COMMUNITY"] as const).map(
+        (code) => (
+          <Route
+            key={code}
+            path={`/feedback-${code}`}
+            element={
+              <PublicShell>
+                <SessionFeedback fixedModule={code} />
+              </PublicShell>
+            }
+          />
+        ),
+      )}
+      <Route
+        path="/feedback/:moduleCode"
+        element={
+          <PublicShell>
+            <SessionFeedback />
+          </PublicShell>
+        }
+      />
+      {/* Bare /feedback redirects to Passport so feedback only opens via a session QR code */}
+      <Route path="/feedback" element={<Navigate to="/passport" replace />} />
+      <Route
+        path="*"
+        element={
+          signedIn ? (
+            <Shell onSignOut={signOut}>
+              <Routes>
+                <Route path="/" element={<EventHub />} />
+                <Route path="/kopinity" element={<CommandCentre />} />
+                <Route path="/kopinity/signups" element={<Signups />} />
+                <Route path="/kopinity/people" element={<People />} />
+                <Route path="/kopinity/events" element={<Events />} />
+                <Route path="/kopinity/feedback" element={<FeedbackQueue />} />
+                <Route path="/kopinity/whatsapp" element={<WhatsAppAdmin />} />
+                <Route path="/fitness" element={<FitnessEvent />} />
+                {/* Legacy route redirects into Kopinity administration */}
+                <Route path="/signups" element={<Navigate to="/kopinity/signups" replace />} />
+                <Route path="/people" element={<Navigate to="/kopinity/people" replace />} />
+                <Route path="/events" element={<Navigate to="/kopinity/events" replace />} />
+                <Route path="/whatsapp" element={<Navigate to="/kopinity/whatsapp" replace />} />
+                <Route path="*" element={<Navigate to="/" replace />} />
+              </Routes>
+            </Shell>
+          ) : (
+            <Login onSignedIn={handleSignedIn} />
+          )
+        }
+      />
+    </Routes>
+  );
+}
+
+export default function App() {
+  return (
     <QueryClientProvider client={queryClient}>
       <BrowserRouter>
-        <Routes>
-          {/* Public — no sign-in. This is what a resident sees. */}
-          <Route
-            path="/register"
-            element={
-              <div className="min-h-screen bg-cu-sage">
-                <main className="mx-auto max-w-[1760px] px-4 py-5 sm:px-8 sm:py-10">
-                  <Register />
-                </main>
-              </div>
-            }
-          />
-          <Route
-            path="*"
-            element={
-              signedIn ? (
-                <Shell onSignOut={signOut}>
-                  <Routes>
-                    <Route path="/" element={<CommandCentre />} />
-                    <Route path="/signups" element={<Signups />} />
-                    <Route path="/people" element={<People />} />
-                    <Route path="/events" element={<Events />} />
-                    <Route path="/whatsapp" element={<WhatsAppAdmin />} />
-                    <Route path="*" element={<Navigate to="/" replace />} />
-                  </Routes>
-                </Shell>
-              ) : (
-                <Login onSignedIn={() => setSignedIn(true)} />
-              )
-            }
-          />
-        </Routes>
+        <AppRoutes />
       </BrowserRouter>
     </QueryClientProvider>
   );

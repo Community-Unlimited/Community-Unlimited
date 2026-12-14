@@ -68,12 +68,12 @@ CANDIDATE_SITES = [
 TARGET_ASSETS = 17
 
 DEMO_PEOPLE = [
-    ("Ah Huat", "+6591000001", "60-69", "en"),
-    ("Mary Tan", "+6591000002", "60-69", "en"),
-    ("Siti Rahman", "+6591000003", "70-79", "ms"),
-    ("Raj Kumar", "+6591000004", "60-69", "ta"),
-    ("Lim Ah Kow", "+6591000005", "70-79", "zh"),
-    ("Grace Wong", "+6591000006", "50-59", "en"),
+    ("Ah Huat", "+6591000001", "60-69", "en", "101A"),
+    ("Mary Tan", "+6591000002", "60-69", "en", "102B"),
+    ("Siti Rahman", "+6591000003", "70-79", "ms", "103C"),
+    ("Raj Kumar", "+6591000004", "60-69", "ta", "104D"),
+    ("Lim Ah Kow", "+6591000005", "70-79", "zh", "105E"),
+    ("Grace Wong", "+6591000006", "50-59", "en", "106F"),
 ]
 
 
@@ -178,11 +178,15 @@ def seed_calendar(db: Session) -> int:
 def seed_demo_people(db: Session) -> int:
     created = 0
     now = utcnow()
-    for name, phone, age_band, language in DEMO_PEOPLE:
-        if db.scalar(select(Person).where(Person.phone_e164 == phone)) is not None:
+    for name, phone, age_band, language, nric_last4 in DEMO_PEOPLE:
+        existing = db.scalar(select(Person).where(Person.phone_e164 == phone))
+        if existing is not None:
+            if not existing.nric_last4:
+                existing.nric_last4 = nric_last4
             continue
         person = Person(
             preferred_name=name,
+            nric_last4=nric_last4,
             phone_e164=phone,
             age_band=age_band,
             preferred_language=language,

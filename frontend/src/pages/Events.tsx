@@ -659,7 +659,7 @@ export default function Events() {
                   </p>
                 </div>
 
-                {/* Enrol someone row */}
+                {/* Enrol someone row — sorted with Keen respondents on top, non-keen pushed below */}
                 <div className="mt-3 flex flex-wrap items-center gap-2 rounded-xl border border-cu-line-soft bg-cu-page px-3 py-2">
                   <select
                     aria-label={`Choose a person to enrol in ${ev.title}`}
@@ -670,11 +670,45 @@ export default function Events() {
                     }
                   >
                     <option value="">Add someone to this session…</option>
-                    {people.data?.map((p) => (
-                      <option key={p.id} value={p.id}>
-                        {p.preferred_name} — {p.phone_e164}
-                      </option>
-                    ))}
+                    {[...(people.data ?? [])]
+                      .sort((a, b) => {
+                        const score = (p: Person) => {
+                          const fs = p.feedback_summary;
+                          if (
+                            fs?.keen_for_next &&
+                            ev.module_code &&
+                            fs.keen_target_module === ev.module_code
+                          ) {
+                            return 0;
+                          }
+                          if (fs?.keen_for_next) return 1;
+                          if (fs?.priority_tier === "declined") return 3;
+                          return 2;
+                        };
+                        const diff = score(a) - score(b);
+                        return diff !== 0
+                          ? diff
+                          : a.preferred_name.localeCompare(b.preferred_name);
+                      })
+                      .map((p) => {
+                        const fs = p.feedback_summary;
+                        const prefix =
+                          fs?.keen_for_next &&
+                          ev.module_code &&
+                          fs.keen_target_module === ev.module_code
+                            ? `★ KEEN FOR ${ev.module_code} — `
+                            : fs?.keen_for_next
+                              ? "★ KEEN — "
+                              : fs?.priority_tier === "declined"
+                                ? "[Lower priority] "
+                                : "";
+                        return (
+                          <option key={p.id} value={p.id}>
+                            {prefix}
+                            {p.preferred_name} — {p.phone_e164}
+                          </option>
+                        );
+                      })}
                   </select>
                   <button
                     type="button"
@@ -703,6 +737,27 @@ export default function Events() {
                     >
                       <WhatsAppIcon />
                       Send WhatsApp Invites
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const mod = ev.module_code || "COMMUNITY";
+                        const url = `${window.location.origin}/feedback-${mod}?event_id=${ev.id}`;
+                        navigator.clipboard
+                          ?.writeText(url)
+                          .then(() =>
+                            setNotice(
+                              `Copied 2-min feedback link for “${ev.title}”: ${url}`,
+                            ),
+                          )
+                          .catch(() =>
+                            setNotice(`2-min feedback link: ${url}`),
+                          );
+                      }}
+                      className="inline-flex items-center gap-1.5 rounded-xl border border-cu-teal-edge bg-cu-teal-tint/60 px-3 py-1.5 text-xs font-semibold text-cu-teal-ink transition hover:bg-cu-teal-tint"
+                    >
+                      Copy 2-Min Feedback Link
                     </button>
 
                     <button

@@ -17,6 +17,7 @@ from sqlalchemy import select
 from app.deps import DbSession
 from app.models import Availability, Consent, Person, PersonInterest, utcnow
 from app.schemas import PersonOut, RegistrationRequest, RegistrationResponse, TierOut
+from app.security import create_passport_token
 from app.services import audit
 from app.services.qualification import evaluate_tier
 
@@ -168,5 +169,6 @@ def register(payload: RegistrationRequest, db: DbSession) -> RegistrationRespons
         already_registered=False,
         person=PersonOut.model_validate(person),
         tier=TierOut(**tier.as_dict),  # type: ignore[arg-type]
+        passport_token=create_passport_token(person.id),
         message=f"Thank you {person.preferred_name}. You are registered.",
     )

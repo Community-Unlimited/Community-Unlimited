@@ -90,7 +90,20 @@ def test_root_level_file_is_served(spa_client: TestClient) -> None:
     assert r.content.startswith(b"\x89PNG")
 
 
-@pytest.mark.parametrize("route", ["/people", "/events", "/register", "/deep/nested/route"])
+@pytest.mark.parametrize(
+    "route",
+    [
+        "/people",
+        "/events",
+        "/register",
+        "/passport",
+        "/feedback-CB1",
+        "/feedback-CB2",
+        "/feedback/CB1",
+        "/kopinity/feedback",
+        "/deep/nested/route",
+    ],
+)
 def test_client_routes_fall_back_to_index(spa_client: TestClient, route: str) -> None:
     """A hard refresh on a client-side route must still boot the app."""
     r = spa_client.get(route)

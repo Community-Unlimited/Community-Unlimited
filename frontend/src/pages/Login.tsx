@@ -120,9 +120,18 @@ export default function Login({ onSignedIn }: { onSignedIn: () => void }) {
             </Button>
           </form>
 
-          <div className="mt-6 border-t border-cu-line pt-5">
+          <div className="mt-6 space-y-2.5 border-t border-cu-line pt-5">
             <p className="text-cu-body text-cu-body-text">
-              Registering someone instead?{" "}
+              Looking for your progress board?{" "}
+              <Link
+                to="/passport"
+                className="font-bold text-cu-teal-ink underline decoration-2 underline-offset-4 hover:text-cu-emerald"
+              >
+                Open Kopinity Member Passport
+              </Link>
+            </p>
+            <p className="text-cu-body text-cu-body-text">
+              Arriving at an event from PA?{" "}
               <Link
                 to="/register"
                 className="font-bold text-cu-teal-ink underline decoration-2 underline-offset-4 hover:text-cu-emerald"

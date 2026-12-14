@@ -117,6 +117,9 @@ class Person(Base, TimestampMixin):
     enrollments: Mapped[list["Enrollment"]] = relationship(
         back_populates="person", cascade="all, delete-orphan"
     )
+    feedback_entries: Mapped[list["SessionFeedback"]] = relationship(
+        back_populates="person", cascade="all, delete-orphan"
+    )
 
     def __repr__(self) -> str:
         return f"<Person {self.id} {self.preferred_name!r} {self.phone_e164}>"

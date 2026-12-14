@@ -81,6 +81,7 @@ HEALTH_CONDITIONS = (
 )
 
 _NRIC_PARTIAL_RE = re.compile(r"^\d{3}[A-Z]?$")
+_NRIC_LOOKUP_RE = re.compile(r"^\d{2,3}[A-Z]?$")
 
 
 class AvailabilityIn(BaseModel):
@@ -295,6 +296,7 @@ class PersonDetailOut(PersonOut):
     availability: list[AvailabilityOut] = Field(default_factory=list)
     consents: list[ConsentOut] = Field(default_factory=list)
     tier: TierOut | None = None
+    feedback_summary: PersonFeedbackSummaryOut | None = None
 
     @field_validator("interests", mode="before")
     @classmethod
@@ -317,7 +319,247 @@ class RegistrationResponse(BaseModel):
     already_registered: bool = False
     person: PersonOut | None = None
     tier: TierOut | None = None
+    passport_token: str | None = None
     message: str
+
+
+# --------------------------------------------------------------------------
+# user-facing passport & post-session feedback
+# --------------------------------------------------------------------------
+
+
+class SessionFeedbackOut(ORMModel):
+    id: int
+    person_id: int
+    event_id: int | None = None
+    module_code: str
+    next_module_code: str | None = None
+    session_enjoyment: str
+    wants_more_kopi: str
+    wants_to_volunteer: str
+    keen_to_be_contacted: bool
+    comments: str | None = None
+    submitted_at: datetime
+
+
+class PersonFeedbackSummaryOut(BaseModel):
+    feedback_count: int = 0
+    keen_for_next: bool = False
+    keen_target_module: str | None = None
+    wants_to_volunteer: str | None = None
+    wants_more_kopi: str | None = None
+    priority_tier: Literal["keen", "standard", "declined"] = "standard"
+    latest_feedback: SessionFeedbackOut | None = None
+    feedback_entries: list[SessionFeedbackOut] = Field(default_factory=list)
+
+
+class PassportLookupRequest(BaseModel):
+    phone: str
+    nric_last4: str
+
+    @field_validator("phone")
+    @classmethod
+    def _valid_phone(cls, v: str) -> str:
+        try:
+            return normalize_sg_phone(v)
+        except InvalidPhoneNumber as exc:
+            raise ValueError(str(exc)) from exc
+
+    @field_validator("nric_last4")
+    @classmethod
+    def _valid_nric_last4(cls, v: str) -> str:
+        cleaned = v.strip().upper().replace(" ", "")
+        if len(cleaned) > 4:
+            cleaned = cleaned[-4:]
+        if len(cleaned) < 3 or not _NRIC_LOOKUP_RE.match(cleaned):
+            raise ValueError(
+                "Please enter the last 3 characters or last 3 digits & letter of your NRIC/FIN (e.g. 123A or 23A)"
+            )
+        return cleaned
+
+
+class SessionFeedbackRequest(BaseModel):
+    """2-minute post-session feedback & Kopinity volunteering check-in."""
+
+    module_code: str = Field(default="CB1", min_length=2, max_length=16)
+    event_id: int | None = None
+    session_enjoyment: Literal["loved", "good", "okay"] = "loved"
+    wants_more_kopi: Literal["yes", "maybe", "no"]
+    wants_to_volunteer: Literal["yes", "maybe", "no"]
+    keen_to_be_contacted: bool
+    comments: str | None = Field(default=None, max_length=1000)
+
+    # Optional inline verification when opening a QR link without a Passport session
+    phone: str | None = None
+    nric_last4: str | None = None
+
+    @field_validator("module_code")
+    @classmethod
+    def _valid_module_code(cls, v: str) -> str:
+        cleaned = v.strip().upper()
+        allowed = {"CB1", "CB2", "CB3", "CB4", "CB5", "CB6", "CB7", "COMMUNITY"}
+        if cleaned not in allowed:
+            raise ValueError(
+                f"unknown session module: {cleaned}. Choose CB1-CB7 or COMMUNITY."
+            )
+        return cleaned
+
+    @field_validator("phone")
+    @classmethod
+    def _valid_phone(cls, v: str | None) -> str | None:
+        if v is None or not v.strip():
+            return None
+        try:
+            return normalize_sg_phone(v)
+        except InvalidPhoneNumber as exc:
+            raise ValueError(str(exc)) from exc
+
+    @field_validator("nric_last4")
+    @classmethod
+    def _valid_nric(cls, v: str | None) -> str | None:
+        if v is None or not v.strip():
+            return None
+        cleaned = v.strip().upper().replace(" ", "")
+        if len(cleaned) > 4:
+            cleaned = cleaned[-4:]
+        if len(cleaned) < 3 or not _NRIC_LOOKUP_RE.match(cleaned):
+            raise ValueError(
+                "Please enter the last 3 characters or last 3 digits & letter of your NRIC/FIN (e.g. 123A or 23A)"
+            )
+        return cleaned
+
+
+class PassportUpcomingEventOut(BaseModel):
+    id: int
+    title: str
+    venue: str
+    starts_at: datetime
+    ends_at: datetime
+
+
+class PassportStampOut(BaseModel):
+    code: str
+    name: str
+    display_title: str | None = None
+    sequence: int
+    kind: str
+    required_for_deployment: bool
+    status: Literal["approved", "pending_approval", "enrolled", "next", "locked"]
+    achieved_at: datetime | None = None
+    approved_at: datetime | None = None
+    upcoming_event: PassportUpcomingEventOut | None = None
+    feedback_submitted: bool = False
+    feedback_keen: bool | None = None
+
+
+class PassportEnrollmentOut(BaseModel):
+    enrollment_id: int
+    event_id: int
+    title: str
+    kind: str
+    module_code: str | None = None
+    venue: str
+    starts_at: datetime
+    ends_at: datetime
+    status: str
+    attended_at: datetime | None = None
+    feedback_submitted: bool = False
+    feedback_keen: bool | None = None
+
+
+class PassportCoreProgressOut(BaseModel):
+    completed: int
+    total: int
+    percent: int
+
+
+class PassportPriorityOut(BaseModel):
+    keen_for_next: bool
+    target_module: str | None = None
+    wants_to_volunteer: str | None = None
+    message: str
+
+
+class PassportOut(BaseModel):
+    person_id: int
+    member_code: str
+    preferred_name: str
+    phone_masked: str
+    registered_at: datetime
+    interests: list[str] = Field(default_factory=list)
+    tier: TierOut
+    core_progress: PassportCoreProgressOut
+    stamps: list[PassportStampOut] = Field(default_factory=list)
+    enrollments: list[PassportEnrollmentOut] = Field(default_factory=list)
+    feedback_entries: list[SessionFeedbackOut] = Field(default_factory=list)
+    priority_status: PassportPriorityOut
+
+
+class PassportLookupResponse(BaseModel):
+    passport_token: str
+    passport: PassportOut
+
+
+class PublicEventInfoOut(BaseModel):
+    id: int
+    title: str
+    kind: str
+    module_code: str
+    module_name: str
+    venue: str
+    starts_at: datetime
+    ends_at: datetime
+    next_module_code: str | None = None
+    next_module_name: str | None = None
+
+
+class SessionFeedbackResponse(BaseModel):
+    feedback: SessionFeedbackOut
+    passport_token: str
+    priority_banner: str
+
+
+class FeedbackQueueItemOut(BaseModel):
+    feedback_id: int
+    person_id: int
+    member_code: str
+    preferred_name: str
+    full_name: str | None = None
+    phone_e164: str
+    preferred_language: str
+    whatsapp_consent: bool
+    tier: TierOut
+    event_id: int | None = None
+    module_code: str
+    next_module_code: str | None = None
+    session_enjoyment: str
+    wants_more_kopi: str
+    wants_to_volunteer: str
+    keen_to_be_contacted: bool
+    comments: str | None = None
+    submitted_at: datetime
+    priority_group: Literal["keen", "not_keen"]
+    priority_rank: int
+
+
+class FeedbackModuleCountOut(BaseModel):
+    total: int
+    keen: int
+
+
+class FeedbackQueueSummaryOut(BaseModel):
+    total_responses: int
+    keen_count: int
+    not_keen_count: int
+    volunteer_yes: int
+    volunteer_maybe: int
+    more_kopi_yes: int
+    by_module: dict[str, FeedbackModuleCountOut] = Field(default_factory=dict)
+
+
+class FeedbackQueueResponse(BaseModel):
+    summary: FeedbackQueueSummaryOut
+    items: list[FeedbackQueueItemOut] = Field(default_factory=list)
 
 
 # --------------------------------------------------------------------------

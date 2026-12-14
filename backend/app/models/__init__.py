@@ -15,6 +15,13 @@ from app.models.academy import (
 from app.models.asset import ASSET_STATUSES, READINESS_GATES, Asset
 from app.models.audit import AuditEvent
 from app.models.base import Base, TimestampMixin, UtcDateTime, utcnow
+from app.models.feedback import (
+    FEEDBACK_MODULE_CODES,
+    INTEREST_CHOICES,
+    NEXT_STEP_BY_MODULE,
+    SESSION_ENJOYMENT_CHOICES,
+    SessionFeedback,
+)
 from app.models.messaging import (
     ACK_PAYLOADS,
     OUTBOUND_STATUSES,
@@ -42,9 +49,13 @@ __all__ = [
     "CAFE_OPEN",
     "ENROLLMENT_STATUSES",
     "EVENT_STATUSES",
+    "FEEDBACK_MODULE_CODES",
+    "INTEREST_CHOICES",
+    "NEXT_STEP_BY_MODULE",
     "OUTBOUND_STATUSES",
     "READINESS_GATES",
     "SEAT_HOLDING_STATUSES",
+    "SESSION_ENJOYMENT_CHOICES",
     "SHIFT_ROLES",
     "STAFF_ROLES",
     "Asset",
@@ -63,6 +74,7 @@ __all__ = [
     "PersonInterest",
     "Qualification",
     "ScheduledEvent",
+    "SessionFeedback",
     "Shift",
     "StaffUser",
     "TimestampMixin",

@@ -161,11 +161,12 @@ export function CalendarIcon({ className = "size-4" }: { className?: string }) {
   );
 }
 
-export function RefreshIcon({ className = "size-3.5" }: { className?: string }) {
+export function RefreshIcon({ className = "" }: { className?: string }) {
+  const hasSize = /\b(size-|w-|h-)/.test(className);
   return (
     <svg
       aria-hidden="true"
-      className={`shrink-0 ${className}`}
+      className={`shrink-0 ${hasSize ? "" : "size-3.5"} ${className}`.trim()}
       viewBox="0 0 24 24"
       fill="none"
       stroke="currentColor"
