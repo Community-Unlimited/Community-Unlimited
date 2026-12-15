@@ -12,7 +12,8 @@
  */
 
 import { useRef, useState } from "react";
-import { Link, useLocation } from "react-router-dom";
+import { Link, useLocation, useSearchParams } from "react-router-dom";
+import { ATTRIBUTION_SOURCE_OPTIONS } from "../api/attribution";
 import { post, setPassportToken } from "../api/client";
 import type { Person, Tier } from "../api/types";
 import { Brand } from "../App";
@@ -202,9 +203,20 @@ interface RegisterLocationState {
 
 export default function Register() {
   const location = useLocation();
+  const [searchParams] = useSearchParams();
   const navState = (location.state as RegisterLocationState | null) ?? null;
   const formTopRef = useRef<HTMLDivElement>(null);
   const [step, setStep] = useState<StepId>(1);
+
+  // Observed QR / tagged URL parameters (Section 06 — stored separately from self-reported)
+  const utmSource = searchParams.get("utm_source") || searchParams.get("source") || null;
+  const utmMedium = searchParams.get("utm_medium") || searchParams.get("medium") || null;
+  const utmCampaign = searchParams.get("utm_campaign") || searchParams.get("campaign") || null;
+  const utmContent =
+    searchParams.get("utm_content") ||
+    searchParams.get("content") ||
+    searchParams.get("placement") ||
+    null;
 
   const [name, setName] = useState("");
   const [fullName, setFullName] = useState("");
@@ -232,6 +244,12 @@ export default function Register() {
   // Interests & Availability
   const [interests, setInterests] = useState<string[]>([]);
   const [days, setDays] = useState<number[]>([]);
+
+  // Optional Campaign Attribution (Section 06)
+  const [firstAwareness, setFirstAwareness] = useState("");
+  const [firstAwarenessOther, setFirstAwarenessOther] = useState("");
+  const [decisionSource, setDecisionSource] = useState("");
+  const [decisionSourceOther, setDecisionSourceOther] = useState("");
 
   // PDPA & Safety Consents
   const [consentTerms, setConsentTerms] = useState(false);
@@ -352,6 +370,10 @@ export default function Register() {
     setIsGrassroots(false);
     setInterests([]);
     setDays([]);
+    setFirstAwareness("");
+    setFirstAwarenessOther("");
+    setDecisionSource("");
+    setDecisionSourceOther("");
     setConsentTerms(false);
     setWhatsapp(false);
     setPhotoMedia(false);
@@ -421,6 +443,20 @@ export default function Register() {
         consent_photo_media: photoMedia,
         assisted_registration: false,
         assisted_by: null,
+        first_awareness_source: firstAwareness || null,
+        first_awareness_other:
+          firstAwareness === "something_else"
+            ? firstAwarenessOther.trim() || null
+            : null,
+        decision_source: decisionSource || null,
+        decision_source_other:
+          decisionSource === "something_else"
+            ? decisionSourceOther.trim() || null
+            : null,
+        utm_source: utmSource,
+        utm_medium: utmMedium,
+        utm_campaign: utmCampaign,
+        utm_content: utmContent,
       });
       if (result.passport_token) {
         setPassportToken(result.passport_token);
@@ -1156,6 +1192,68 @@ export default function Register() {
                   })}
                 </div>
               </fieldset>
+
+              <div className="grid grid-cols-1 gap-4 border-t border-cu-line pt-5 sm:grid-cols-2">
+                <div>
+                  <label className="block">
+                    <span className="mb-1.5 flex flex-wrap items-center text-cu-body font-semibold text-cu-ink">
+                      Where did you first hear about KOPINITY?
+                      <OptionalBadge />
+                    </span>
+                    <select
+                      className={registerInputClass}
+                      value={firstAwareness}
+                      onChange={(e) => setFirstAwareness(e.target.value)}
+                    >
+                      <option value="">Skip / prefer not to say</option>
+                      {ATTRIBUTION_SOURCE_OPTIONS.map((opt) => (
+                        <option key={opt.value} value={opt.value}>
+                          {opt.label}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  {firstAwareness === "something_else" && (
+                    <input
+                      className={`${registerInputClass} mt-2`}
+                      value={firstAwarenessOther}
+                      onChange={(e) => setFirstAwarenessOther(e.target.value)}
+                      maxLength={300}
+                      placeholder="Optional detail…"
+                    />
+                  )}
+                </div>
+
+                <div>
+                  <label className="block">
+                    <span className="mb-1.5 flex flex-wrap items-center text-cu-body font-semibold text-cu-ink">
+                      What most influenced you to sign up?
+                      <OptionalBadge />
+                    </span>
+                    <select
+                      className={registerInputClass}
+                      value={decisionSource}
+                      onChange={(e) => setDecisionSource(e.target.value)}
+                    >
+                      <option value="">Skip / prefer not to say</option>
+                      {ATTRIBUTION_SOURCE_OPTIONS.map((opt) => (
+                        <option key={opt.value} value={opt.value}>
+                          {opt.label}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  {decisionSource === "something_else" && (
+                    <input
+                      className={`${registerInputClass} mt-2`}
+                      value={decisionSourceOther}
+                      onChange={(e) => setDecisionSourceOther(e.target.value)}
+                      maxLength={300}
+                      placeholder="Optional detail…"
+                    />
+                  )}
+                </div>
+              </div>
             </div>
 
             <div className="space-y-5 border-t border-cu-line pt-6">

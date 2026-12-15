@@ -80,6 +80,31 @@ HEALTH_CONDITIONS = (
     "other",
 )
 
+BREWING_CONFIDENCE_VALUES = ("confident", "getting_there", "needs_guidance")
+
+IMPROVEMENT_PRIORITY_VALUES = (
+    "more_hands_on",
+    "more_tasting",
+    "more_tips",
+    "slower_pace",
+    "more_questions",
+    "just_right",
+    "something_else",
+)
+
+DECISION_SOURCE_VALUES = (
+    "friend_family",
+    "whatsapp",
+    "facebook_instagram",
+    "poster_flyer",
+    "aac_rn_cc",
+    "onepa",
+    "kopinity_event",
+    "kopinity_website",
+    "something_else",
+    "unknown",
+)
+
 _NRIC_PARTIAL_RE = re.compile(r"^\d{3}[A-Z]?$")
 _NRIC_LOOKUP_RE = re.compile(r"^\d{2,3}[A-Z]?$")
 
@@ -134,6 +159,16 @@ class RegistrationRequest(BaseModel):
     # 18: assisted registration by a volunteer or staff member.
     assisted_registration: bool = False
     assisted_by: str | None = None
+
+    # Campaign attribution (Section 06): self-reported vs observed link/QR tags
+    first_awareness_source: str | None = None
+    first_awareness_other: str | None = Field(default=None, max_length=300)
+    decision_source: str | None = None
+    decision_source_other: str | None = Field(default=None, max_length=300)
+    utm_source: str | None = Field(default=None, max_length=120)
+    utm_medium: str | None = Field(default=None, max_length=120)
+    utm_campaign: str | None = Field(default=None, max_length=120)
+    utm_content: str | None = Field(default=None, max_length=120)
 
     @field_validator("phone")
     @classmethod
@@ -231,6 +266,18 @@ class RegistrationRequest(BaseModel):
             raise ValueError(f"unknown interests: {', '.join(unknown)}")
         return v
 
+    @field_validator("first_awareness_source", "decision_source")
+    @classmethod
+    def _valid_attribution_source(cls, v: str | None) -> str | None:
+        if v is None:
+            return None
+        cleaned = v.strip().lower()
+        if not cleaned:
+            return None
+        if cleaned not in DECISION_SOURCE_VALUES:
+            raise ValueError(f"unknown attribution source: {cleaned}")
+        return cleaned
+
 
 class TierOut(BaseModel):
     person_id: int
@@ -287,6 +334,14 @@ class PersonOut(ORMModel):
     assisted_registration: bool
     assisted_by: str | None = None
     disciple_status: str | None
+    first_awareness_source: str | None = None
+    first_awareness_other: str | None = None
+    decision_source: str | None = None
+    decision_source_other: str | None = None
+    utm_source: str | None = None
+    utm_medium: str | None = None
+    utm_campaign: str | None = None
+    utm_content: str | None = None
     notes: str | None = None
     created_at: datetime
 
@@ -332,12 +387,21 @@ class SessionFeedbackOut(ORMModel):
     id: int
     person_id: int
     event_id: int | None = None
+    trainer_id: int | None = None
+    session_date: datetime | None = None
     module_code: str
     next_module_code: str | None = None
     session_enjoyment: str
+    brewing_confidence: str | None = None
+    improvement_priority: str | None = None
+    improvement_other: str | None = None
     wants_more_kopi: str
     wants_to_volunteer: str
+    contact_opt_in_cb2: bool | None = None
+    contact_opt_in_community: bool | None = None
     keen_to_be_contacted: bool
+    decision_source: str | None = None
+    decision_source_other: str | None = None
     comments: str | None = None
     submitted_at: datetime
 
@@ -379,14 +443,46 @@ class PassportLookupRequest(BaseModel):
 
 
 class SessionFeedbackRequest(BaseModel):
-    """2-minute post-session feedback & Kopinity volunteering check-in."""
+    """2-minute post-session feedback & Kopinity campaign intelligence check-in."""
 
     module_code: str = Field(default="CB1", min_length=2, max_length=16)
     event_id: int | None = None
-    session_enjoyment: Literal["loved", "good", "okay"] = "loved"
+    session_enjoyment: Literal["loved", "good", "okay"]
+    brewing_confidence: Literal["confident", "getting_there", "needs_guidance"] | None = None
+    improvement_priority: (
+        Literal[
+            "more_hands_on",
+            "more_tasting",
+            "more_tips",
+            "slower_pace",
+            "more_questions",
+            "just_right",
+            "something_else",
+        ]
+        | None
+    ) = None
+    improvement_other: str | None = Field(default=None, max_length=500)
     wants_more_kopi: Literal["yes", "maybe", "no"]
     wants_to_volunteer: Literal["yes", "maybe", "no"]
-    keen_to_be_contacted: bool
+    contact_opt_in_cb2: bool | None = None
+    contact_opt_in_community: bool | None = None
+    keen_to_be_contacted: bool | None = None
+    decision_source: (
+        Literal[
+            "friend_family",
+            "whatsapp",
+            "facebook_instagram",
+            "poster_flyer",
+            "aac_rn_cc",
+            "onepa",
+            "kopinity_event",
+            "kopinity_website",
+            "something_else",
+            "unknown",
+        ]
+        | None
+    ) = None
+    decision_source_other: str | None = Field(default=None, max_length=300)
     comments: str | None = Field(default=None, max_length=1000)
 
     # Optional inline verification when opening a QR link without a Passport session
@@ -427,6 +523,18 @@ class SessionFeedbackRequest(BaseModel):
                 "Please enter the last 3 characters or last 3 digits & letter of your NRIC/FIN (e.g. 123A or 23A)"
             )
         return cleaned
+
+
+class FeedbackOptInRequest(BaseModel):
+    """Separate explicit contact opt-ins captured after feedback acknowledgement."""
+
+    contact_opt_in_cb2: bool | None = None
+    contact_opt_in_community: bool | None = None
+
+
+class FeedbackOptInResponse(BaseModel):
+    feedback: SessionFeedbackOut
+    priority_banner: str
 
 
 class PassportUpcomingEventOut(BaseModel):
@@ -486,6 +594,7 @@ class PassportOut(BaseModel):
     preferred_name: str
     phone_masked: str
     registered_at: datetime
+    registration_decision_source: str | None = None
     interests: list[str] = Field(default_factory=list)
     tier: TierOut
     core_progress: PassportCoreProgressOut
@@ -530,12 +639,21 @@ class FeedbackQueueItemOut(BaseModel):
     whatsapp_consent: bool
     tier: TierOut
     event_id: int | None = None
+    trainer_id: int | None = None
+    session_date: datetime | None = None
     module_code: str
     next_module_code: str | None = None
     session_enjoyment: str
+    brewing_confidence: str | None = None
+    improvement_priority: str | None = None
+    improvement_other: str | None = None
     wants_more_kopi: str
     wants_to_volunteer: str
+    contact_opt_in_cb2: bool | None = None
+    contact_opt_in_community: bool | None = None
     keen_to_be_contacted: bool
+    decision_source: str | None = None
+    decision_source_other: str | None = None
     comments: str | None = None
     submitted_at: datetime
     priority_group: Literal["keen", "not_keen"]
@@ -551,6 +669,8 @@ class FeedbackQueueSummaryOut(BaseModel):
     total_responses: int
     keen_count: int
     not_keen_count: int
+    cb2_opt_in_count: int = 0
+    community_opt_in_count: int = 0
     volunteer_yes: int
     volunteer_maybe: int
     more_kopi_yes: int
@@ -560,6 +680,52 @@ class FeedbackQueueSummaryOut(BaseModel):
 class FeedbackQueueResponse(BaseModel):
     summary: FeedbackQueueSummaryOut
     items: list[FeedbackQueueItemOut] = Field(default_factory=list)
+
+
+class RankedImprovementOut(BaseModel):
+    code: str
+    label: str
+    count: int
+    other_notes: list[str] = Field(default_factory=list)
+
+
+class ChannelMetricRowOut(BaseModel):
+    channel: str
+    label: str
+    registrations: int
+    cb1_attendees: int
+    cb1_feedback_count: int
+    cb2_enrolments: int
+    deployable_volunteers: int
+    direct_spend: float | None = None
+    staff_hours: float | None = None
+    cost_per_attendee: float | None = None
+    cost_per_converted: float | None = None
+
+
+class CB1AnalyticsOut(BaseModel):
+    """Section 07 aggregate cohort & channel intelligence (no PII)."""
+
+    cb1_attendees: int
+    cb1_feedback_count: int
+    feedback_completion_pct: float | None = None
+    satisfaction_counts: dict[str, int] = Field(default_factory=dict)
+    confidence_counts: dict[str, int] = Field(default_factory=dict)
+    ranked_improvements: list[RankedImprovementOut] = Field(default_factory=list)
+    cb2_interest_counts: dict[str, int] = Field(default_factory=dict)
+    cb2_contact_opt_ins: int
+    cb2_actual_enrolments: int
+    cb2_actual_attendance: int
+    community_interest_counts: dict[str, int] = Field(default_factory=dict)
+    community_contact_opt_ins: int
+    actual_deployable_volunteers: int
+    attribution_known_count: int
+    attribution_unknown_count: int
+    attribution_blank_count: int
+    attribution_coverage_pct: float | None = None
+    decision_source_channels: list[ChannelMetricRowOut] = Field(default_factory=list)
+    first_awareness_channels: dict[str, int] = Field(default_factory=dict)
+    observed_utm_channels: dict[str, int] = Field(default_factory=dict)
 
 
 # --------------------------------------------------------------------------

@@ -16,7 +16,10 @@ from app.models.asset import ASSET_STATUSES, READINESS_GATES, Asset
 from app.models.audit import AuditEvent
 from app.models.base import Base, TimestampMixin, UtcDateTime, utcnow
 from app.models.feedback import (
+    BREWING_CONFIDENCE_CHOICES,
+    DECISION_SOURCE_CHOICES,
     FEEDBACK_MODULE_CODES,
+    IMPROVEMENT_PRIORITY_CHOICES,
     INTEREST_CHOICES,
     NEXT_STEP_BY_MODULE,
     SESSION_ENJOYMENT_CHOICES,
@@ -45,11 +48,14 @@ __all__ = [
     "ACK_PAYLOADS",
     "ASSET_STATUSES",
     "ASSIGNMENT_STATUSES",
+    "BREWING_CONFIDENCE_CHOICES",
     "CAFE_CLOSE",
     "CAFE_OPEN",
+    "DECISION_SOURCE_CHOICES",
     "ENROLLMENT_STATUSES",
     "EVENT_STATUSES",
     "FEEDBACK_MODULE_CODES",
+    "IMPROVEMENT_PRIORITY_CHOICES",
     "INTEREST_CHOICES",
     "NEXT_STEP_BY_MODULE",
     "OUTBOUND_STATUSES",

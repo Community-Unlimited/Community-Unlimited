@@ -55,6 +55,14 @@ export interface Person {
   assisted_registration: boolean;
   assisted_by?: string | null;
   disciple_status: string | null;
+  first_awareness_source?: string | null;
+  first_awareness_other?: string | null;
+  decision_source?: string | null;
+  decision_source_other?: string | null;
+  utm_source?: string | null;
+  utm_medium?: string | null;
+  utm_campaign?: string | null;
+  utm_content?: string | null;
   notes?: string | null;
   created_at: string;
   interests: string[];
@@ -68,12 +76,29 @@ export interface SessionFeedbackEntry {
   id: number;
   person_id: number;
   event_id: number | null;
+  trainer_id?: number | null;
+  session_date?: string | null;
   module_code: string;
   next_module_code: string | null;
   session_enjoyment: "loved" | "good" | "okay";
+  brewing_confidence?: "confident" | "getting_there" | "needs_guidance" | null;
+  improvement_priority?:
+    | "more_hands_on"
+    | "more_tasting"
+    | "more_tips"
+    | "slower_pace"
+    | "more_questions"
+    | "just_right"
+    | "something_else"
+    | null;
+  improvement_other?: string | null;
   wants_more_kopi: "yes" | "maybe" | "no";
   wants_to_volunteer: "yes" | "maybe" | "no";
+  contact_opt_in_cb2?: boolean | null;
+  contact_opt_in_community?: boolean | null;
   keen_to_be_contacted: boolean;
+  decision_source?: string | null;
+  decision_source_other?: string | null;
   comments: string | null;
   submitted_at: string;
 }
@@ -133,6 +158,7 @@ export interface PassportData {
   preferred_name: string;
   phone_masked: string;
   registered_at: string;
+  registration_decision_source?: string | null;
   interests: string[];
   tier: Tier;
   core_progress: {
@@ -175,6 +201,11 @@ export interface SessionFeedbackResponse {
   priority_banner: string;
 }
 
+export interface FeedbackOptInResponse {
+  feedback: SessionFeedbackEntry;
+  priority_banner: string;
+}
+
 export interface FeedbackQueueItem {
   feedback_id: number;
   person_id: number;
@@ -186,12 +217,21 @@ export interface FeedbackQueueItem {
   whatsapp_consent: boolean;
   tier: Tier;
   event_id: number | null;
+  trainer_id?: number | null;
+  session_date?: string | null;
   module_code: string;
   next_module_code: string | null;
   session_enjoyment: string;
+  brewing_confidence?: string | null;
+  improvement_priority?: string | null;
+  improvement_other?: string | null;
   wants_more_kopi: string;
   wants_to_volunteer: string;
+  contact_opt_in_cb2?: boolean | null;
+  contact_opt_in_community?: boolean | null;
   keen_to_be_contacted: boolean;
+  decision_source?: string | null;
+  decision_source_other?: string | null;
   comments: string | null;
   submitted_at: string;
   priority_group: "keen" | "not_keen";
@@ -202,6 +242,8 @@ export interface FeedbackQueueSummary {
   total_responses: number;
   keen_count: number;
   not_keen_count: number;
+  cb2_opt_in_count?: number;
+  community_opt_in_count?: number;
   volunteer_yes: number;
   volunteer_maybe: number;
   more_kopi_yes: number;
@@ -211,6 +253,50 @@ export interface FeedbackQueueSummary {
 export interface FeedbackQueueResponse {
   summary: FeedbackQueueSummary;
   items: FeedbackQueueItem[];
+}
+
+export interface RankedImprovement {
+  code: string;
+  label: string;
+  count: number;
+  other_notes: string[];
+}
+
+export interface ChannelMetricRow {
+  channel: string;
+  label: string;
+  registrations: number;
+  cb1_attendees: number;
+  cb1_feedback_count: number;
+  cb2_enrolments: number;
+  deployable_volunteers: number;
+  direct_spend: number | null;
+  staff_hours: number | null;
+  cost_per_attendee: number | null;
+  cost_per_converted: number | null;
+}
+
+export interface CB1Analytics {
+  cb1_attendees: number;
+  cb1_feedback_count: number;
+  feedback_completion_pct: number | null;
+  satisfaction_counts: Record<string, number>;
+  confidence_counts: Record<string, number>;
+  ranked_improvements: RankedImprovement[];
+  cb2_interest_counts: Record<string, number>;
+  cb2_contact_opt_ins: number;
+  cb2_actual_enrolments: number;
+  cb2_actual_attendance: number;
+  community_interest_counts: Record<string, number>;
+  community_contact_opt_ins: number;
+  actual_deployable_volunteers: number;
+  attribution_known_count: number;
+  attribution_unknown_count: number;
+  attribution_blank_count: number;
+  attribution_coverage_pct: number | null;
+  decision_source_channels: ChannelMetricRow[];
+  first_awareness_channels: Record<string, number>;
+  observed_utm_channels: Record<string, number>;
 }
 
 export interface ScheduledEvent {

@@ -74,6 +74,22 @@ def create_person(db: DbSession, payload: RegistrationRequest) -> Person:
         registration_source="assisted" if payload.assisted_registration else "self",
         assisted_registration=payload.assisted_registration,
         assisted_by=(payload.assisted_by or "").strip() or None,
+        first_awareness_source=payload.first_awareness_source,
+        first_awareness_other=(
+            (payload.first_awareness_other or "").strip() or None
+            if payload.first_awareness_source == "something_else"
+            else None
+        ),
+        decision_source=payload.decision_source,
+        decision_source_other=(
+            (payload.decision_source_other or "").strip() or None
+            if payload.decision_source == "something_else"
+            else None
+        ),
+        utm_source=(payload.utm_source or "").strip() or None,
+        utm_medium=(payload.utm_medium or "").strip() or None,
+        utm_campaign=(payload.utm_campaign or "").strip() or None,
+        utm_content=(payload.utm_content or "").strip() or None,
     )
     db.add(person)
     db.flush()

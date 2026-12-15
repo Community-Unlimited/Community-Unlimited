@@ -100,6 +100,17 @@ class Person(Base, TimestampMixin):
         ForeignKey("people.id", ondelete="SET NULL")
     )
 
+    # Campaign attribution (Section 06): keep self-reported first awareness,
+    # self-reported decision source, and observed QR/UTM tags strictly separate.
+    first_awareness_source: Mapped[str | None] = mapped_column(String(STATUS_LEN))
+    first_awareness_other: Mapped[str | None] = mapped_column(Text)
+    decision_source: Mapped[str | None] = mapped_column(String(STATUS_LEN))
+    decision_source_other: Mapped[str | None] = mapped_column(Text)
+    utm_source: Mapped[str | None] = mapped_column(String(120))
+    utm_medium: Mapped[str | None] = mapped_column(String(120))
+    utm_campaign: Mapped[str | None] = mapped_column(String(120))
+    utm_content: Mapped[str | None] = mapped_column(String(120))
+
     notes: Mapped[str | None] = mapped_column(Text)
 
     interests: Mapped[list[PersonInterest]] = relationship(

@@ -25,6 +25,28 @@ from app.models.base import Base, TimestampMixin, UtcDateTime, utcnow
 from app.models.person import STATUS_LEN, Person
 
 SESSION_ENJOYMENT_CHOICES = ("loved", "good", "okay")
+BREWING_CONFIDENCE_CHOICES = ("confident", "getting_there", "needs_guidance")
+IMPROVEMENT_PRIORITY_CHOICES = (
+    "more_hands_on",
+    "more_tasting",
+    "more_tips",
+    "slower_pace",
+    "more_questions",
+    "just_right",
+    "something_else",
+)
+DECISION_SOURCE_CHOICES = (
+    "friend_family",
+    "whatsapp",
+    "facebook_instagram",
+    "poster_flyer",
+    "aac_rn_cc",
+    "onepa",
+    "kopinity_event",
+    "kopinity_website",
+    "something_else",
+    "unknown",
+)
 INTEREST_CHOICES = ("yes", "maybe", "no")
 
 FEEDBACK_MODULE_CODES = (
@@ -69,30 +91,51 @@ class SessionFeedback(Base, TimestampMixin):
     event_id: Mapped[int | None] = mapped_column(
         ForeignKey("scheduled_events.id", ondelete="SET NULL"), nullable=True
     )
+    # Populated from authenticated session record where available (Section 05)
+    trainer_id: Mapped[int | None] = mapped_column(
+        ForeignKey("staff_users.id", ondelete="SET NULL"), nullable=True
+    )
+    session_date: Mapped[datetime | None] = mapped_column(UtcDateTime, nullable=True)
 
     # CB1..CB7 or COMMUNITY
     module_code: Mapped[str] = mapped_column(String(16), nullable=False)
     # Derived next contact step: CB2, CB3, CB4, VOLUNTEER, etc.
     next_module_code: Mapped[str | None] = mapped_column(String(16))
 
-    # loved | good | okay
+    # Q1: loved | good | okay (session_satisfaction)
     session_enjoyment: Mapped[str] = mapped_column(
         String(STATUS_LEN), default="loved", nullable=False
     )
-    # yes | maybe | no — "Would you like to do more of this kopi thing?"
+    # Q2: confident | getting_there | needs_guidance (self-report, not competency)
+    brewing_confidence: Mapped[str | None] = mapped_column(String(STATUS_LEN))
+    # Q3: one coded improvement choice + optional conditional detail
+    improvement_priority: Mapped[str | None] = mapped_column(String(STATUS_LEN))
+    improvement_other: Mapped[str | None] = mapped_column(Text)
+
+    # Q4: yes | maybe | no — cb2_interest ("Shall we take this kopi thing a little further?")
     wants_more_kopi: Mapped[str] = mapped_column(
         String(16), default="yes", nullable=False
     )
-    # yes | maybe | no — "Would you like to use these skills to serve the community?"
+    # Q5: yes | maybe | no — community_interest ("Fancy brewing for more than just yourself?")
     wants_to_volunteer: Mapped[str] = mapped_column(
         String(16), default="maybe", nullable=False
     )
-    # True = "I'm keen — contact me!" (priority top of list)
-    # False = Not right now / Maybe later (pushed below keen list)
+    # Separate explicit contact opt-ins captured at acknowledgement (Section 03 & 05)
+    contact_opt_in_cb2: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    contact_opt_in_community: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+
+    # Derived / overall priority contact flag:
+    # True = opted in to be contacted (priority top of list)
+    # False = not opted in / maybe later (pushed below keen list)
     keen_to_be_contacted: Mapped[bool] = mapped_column(
         Boolean, default=False, nullable=False
     )
 
+    # Q6: campaign attribution decision source ("unknown" distinct from NULL/skipped)
+    decision_source: Mapped[str | None] = mapped_column(String(STATUS_LEN))
+    decision_source_other: Mapped[str | None] = mapped_column(Text)
+
+    # Optional reflection ("One last drop..." — no public reuse without separate permission)
     comments: Mapped[str | None] = mapped_column(Text)
     submitted_at: Mapped[datetime] = mapped_column(
         UtcDateTime, default=utcnow, nullable=False

@@ -14,13 +14,18 @@ from sqlalchemy.orm import selectinload
 from app.deps import CurrentStaff, DbSession
 from app.models import Person, SessionFeedback
 from app.schemas import (
+    CB1AnalyticsOut,
     FeedbackModuleCountOut,
     FeedbackQueueItemOut,
     FeedbackQueueResponse,
     FeedbackQueueSummaryOut,
     TierOut,
 )
-from app.services.feedback import feedback_priority_sort_key, format_member_code
+from app.services.feedback import (
+    build_cb1_analytics,
+    feedback_priority_sort_key,
+    format_member_code,
+)
 from app.services.qualification import evaluate_tier
 
 router = APIRouter(prefix="/api/feedback", tags=["feedback"])
@@ -68,6 +73,10 @@ def list_feedback_queue(
         total_responses=len(rows),
         keen_count=sum(1 for r in rows if r.keen_to_be_contacted),
         not_keen_count=sum(1 for r in rows if not r.keen_to_be_contacted),
+        cb2_opt_in_count=sum(1 for r in rows if r.contact_opt_in_cb2 is True),
+        community_opt_in_count=sum(
+            1 for r in rows if r.contact_opt_in_community is True
+        ),
         volunteer_yes=sum(1 for r in rows if r.wants_to_volunteer == "yes"),
         volunteer_maybe=sum(1 for r in rows if r.wants_to_volunteer == "maybe"),
         more_kopi_yes=sum(1 for r in rows if r.wants_more_kopi == "yes"),
@@ -131,12 +140,21 @@ def list_feedback_queue(
                 whatsapp_consent=_has_whatsapp_consent(person),
                 tier=TierOut(**tier.as_dict),  # type: ignore[arg-type]
                 event_id=row.event_id,
+                trainer_id=row.trainer_id,
+                session_date=row.session_date,
                 module_code=row.module_code,
                 next_module_code=row.next_module_code,
                 session_enjoyment=row.session_enjoyment,
+                brewing_confidence=row.brewing_confidence,
+                improvement_priority=row.improvement_priority,
+                improvement_other=row.improvement_other,
                 wants_more_kopi=row.wants_more_kopi,
                 wants_to_volunteer=row.wants_to_volunteer,
+                contact_opt_in_cb2=row.contact_opt_in_cb2,
+                contact_opt_in_community=row.contact_opt_in_community,
                 keen_to_be_contacted=row.keen_to_be_contacted,
+                decision_source=row.decision_source,
+                decision_source_other=row.decision_source_other,
                 comments=row.comments,
                 submitted_at=row.submitted_at,
                 priority_group="keen" if row.keen_to_be_contacted else "not_keen",
@@ -145,3 +163,9 @@ def list_feedback_queue(
         )
 
     return FeedbackQueueResponse(summary=summary, items=items)
+
+
+@router.get("/analytics", response_model=CB1AnalyticsOut)
+def get_cb1_analytics(db: DbSession, _user: CurrentStaff) -> CB1AnalyticsOut:
+    """Section 07: aggregate CB1 cohort & campaign channel intelligence."""
+    return build_cb1_analytics(db)

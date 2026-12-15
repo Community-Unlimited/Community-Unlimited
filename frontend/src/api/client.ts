@@ -164,3 +164,8 @@ export const passportPost = <T,>(path: string, body?: unknown) =>
     method: "POST",
     body: body ? JSON.stringify(body) : undefined,
   });
+export const passportPatch = <T,>(path: string, body?: unknown) =>
+  passportApi<T>(path, {
+    method: "PATCH",
+    body: body ? JSON.stringify(body) : undefined,
+  });

@@ -4,13 +4,16 @@
  * Triggered ONLY when a participant scans an end-of-session QR code such as
  * /feedback-CB1 or /feedback-CB2 (optionally with ?event_id=...).
  *
- * Two-step Passport-gated experience:
- *  1. If not yet unlocked: prompts for Mobile Number + last 3 characters (or
- *     last 3 digits & letter) of NRIC — feedback questions stay completely
- *     hidden until verified into their personal Kopinity Passport.
- *  2. Once unlocked: displays their personal Passport header and ONLY the
- *     2-minute feedback questionnaire for the specific session QR scanned
- *     (no picker showing other sessions).
+ * CB1 implements the full "KOPINITY CB1 feedback & campaign intelligence" brief:
+ *  - Exact participant-facing copy ("So, how was your first pour, [first name]?")
+ *  - Q1–Q6 with zero preselected defaults and single-column mobile tap targets
+ *  - Conditional Q6 skip when already captured at registration, with "unknown"
+ *    distinct from blank/skipped
+ *  - Optional reflection ("One last drop..." / "Spill the beans...") and
+ *    "That's a wrap!" submit with retry on failure and duplicate prevention
+ *  - 4-branch Acknowledgement with separate CB2 and Community contact opt-ins
+ *    and universal closing line ("Every great community starts somewhere. Ours
+ *    starts with a cup.").
  */
 
 import { useState } from "react";
@@ -23,17 +26,21 @@ import {
 } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import kopinityLogoWhite from "../assets/kopinity-logo-white.png";
+import { ATTRIBUTION_SOURCE_OPTIONS } from "../api/attribution";
 import {
   ApiError,
   getPassportToken,
   passportGet,
+  passportPatch,
   passportPost,
   setPassportToken,
 } from "../api/client";
 import type {
+  FeedbackOptInResponse,
   PassportData,
   PassportLookupResponse,
   PublicEventInfo,
+  SessionFeedbackEntry,
   SessionFeedbackResponse,
 } from "../api/types";
 import { ArrowRightIcon, CheckCircleIcon } from "../components/icons";
@@ -104,57 +111,122 @@ const SESSION_META: Record<
   },
 };
 
-const ENJOYMENT_OPTIONS = [
+// ---------------------------------------------------------------------------
+// CB1 Brief Exact Option Lists (Section 02)
+// ---------------------------------------------------------------------------
+
+const CB1_Q1_OPTIONS = [
+  { value: "loved", label: "Loved it!" },
+  { value: "good", label: "Pretty good!" },
+  { value: "okay", label: "Not quite my cup of kopi" },
+] as const;
+
+const CB1_Q2_OPTIONS = [
   {
-    value: "loved",
-    label: "Loved it!",
-    hint: "Had a wonderful time learning and brewing.",
+    value: "confident",
+    label: "Bring on the beans!",
+    hint: "I can try it myself",
   },
   {
-    value: "good",
-    label: "It was good",
-    hint: "Enjoyable and helpful session.",
+    value: "getting_there",
+    label: "Getting there!",
+    hint: "A little more practice would help",
   },
   {
-    value: "okay",
-    label: "Could be better",
-    hint: "Share how we can improve below.",
+    value: "needs_guidance",
+    label: "I could use a kopi lifeline!",
+    hint: "I need more guidance",
   },
 ] as const;
 
-const MORE_KOPI_OPTIONS = [
+const CB1_Q3_OPTIONS = [
+  { value: "more_hands_on", label: "More hands-on brewing" },
+  { value: "more_tasting", label: "More kopi tasting" },
+  { value: "more_tips", label: "More tips and explanations" },
+  { value: "slower_pace", label: "A slower pace" },
+  { value: "more_questions", label: "More time for questions" },
+  { value: "just_right", label: "Just right for me" },
+  { value: "something_else", label: "Something else" },
+] as const;
+
+const CB1_Q4_OPTIONS = [
   {
     value: "yes",
-    label: "Yes! I'd love to do more of this kopi thing",
-    hint: "I'd like to keep practising and join the next kopi workshop.",
+    label: "Count me in!",
+    hint: "I'd love to explore espresso and café-style coffee",
+  },
+  {
+    value: "maybe",
+    label: "Tempt me a little more",
+    hint: "Tell me what's brewing next",
+  },
+  {
+    value: "no",
+    label: "I'm happy where I am",
+    hint: "Just enjoying my kopi for now",
+  },
+] as const;
+
+const CB1_Q5_OPTIONS = [
+  {
+    value: "yes",
+    label: "Why not? Count me in!",
+    hint: null,
+  },
+  {
+    value: "maybe",
+    label: "Sounds interesting!",
+    hint: "Let me see how it works first",
+  },
+  {
+    value: "no",
+    label: "Perhaps another time",
+    hint: null,
+  },
+] as const;
+
+// Q6 options imported from ../api/attribution so Fast Refresh stays clean.
+
+// Non-CB1 (CB2–CB7) quick check-in options
+const GENERAL_ENJOYMENT_OPTIONS = [
+  { value: "loved", label: "Loved it!" },
+  { value: "good", label: "Pretty good!" },
+  { value: "okay", label: "Could be better" },
+] as const;
+
+const GENERAL_MORE_KOPI_OPTIONS = [
+  {
+    value: "yes",
+    label: "Yes! I'd love to keep going with Kopinity",
+    hint: "Keep me posted on the next workshop.",
   },
   {
     value: "maybe",
     label: "Maybe — tell me a bit more",
-    hint: "I'm curious and would like to hear what the next session covers.",
-  },
-  {
-    value: "no",
-    label: "Just trying it out for today",
-    hint: "Happy with today's experience, no need for more sessions right now.",
-  },
-] as const;
-
-const VOLUNTEER_OPTIONS = [
-  {
-    value: "yes",
-    label: "Yes! I'd love to volunteer for Kopinity",
-    hint: "I'd enjoy brewing kopi and connecting with neighbours when I'm free.",
-  },
-  {
-    value: "maybe",
-    label: "Maybe — let me see how it works first",
-    hint: "Open to volunteering later once I learn a little more.",
+    hint: "Curious to hear what the next session covers.",
   },
   {
     value: "no",
     label: "Not right now",
-    hint: "I'm just here to enjoy the workshops for now.",
+    hint: "Just enjoying today's session for now.",
+  },
+] as const;
+
+const GENERAL_VOLUNTEER_OPTIONS = [
+  {
+    value: "yes",
+    label: "Why not? Count me in!",
+    hint: "I'd love to serve the community with Kopinity.",
+  },
+  {
+    value: "maybe",
+    label: "Sounds interesting! — Let me see how it works first",
+    hint: "Open to volunteering once I learn more.",
+  },
+  {
+    value: "no",
+    label: "Perhaps another time",
+    hint: "Just enjoying the workshops for now.",
   },
 ] as const;
 
@@ -167,6 +239,12 @@ function formatEventWhen(iso: string): string {
     minute: "2-digit",
     timeZone: "Asia/Singapore",
   });
+}
+
+function getFirstName(preferredName: string): string {
+  const cleaned = preferredName.trim();
+  if (!cleaned) return "friend";
+  return cleaned.split(/\s+/)[0] || cleaned;
 }
 
 export default function SessionFeedback({
@@ -203,22 +281,47 @@ export default function SessionFeedback({
   const [unlockBusy, setUnlockBusy] = useState(false);
   const [unlockError, setUnlockError] = useState<string | null>(null);
 
-  // Step 2: 2-minute questionnaire state
-  const [draftEnjoyment, setDraftEnjoyment] = useState<
-    "loved" | "good" | "okay" | null
+  // Step 2: Questionnaire state — STRICTLY NO PRESELECTED ANSWERS (Section 04)
+  const [enjoyment, setEnjoyment] = useState<"loved" | "good" | "okay" | null>(
+    null,
+  );
+  const [brewingConfidence, setBrewingConfidence] = useState<
+    "confident" | "getting_there" | "needs_guidance" | null
   >(null);
-  const [draftMoreKopi, setDraftMoreKopi] = useState<
+  const [improvementPriority, setImprovementPriority] = useState<
+    | "more_hands_on"
+    | "more_tasting"
+    | "more_tips"
+    | "slower_pace"
+    | "more_questions"
+    | "just_right"
+    | "something_else"
+    | null
+  >(null);
+  const [improvementOther, setImprovementOther] = useState("");
+  const [wantsMoreKopi, setWantsMoreKopi] = useState<
     "yes" | "maybe" | "no" | null
   >(null);
-  const [draftVolunteer, setDraftVolunteer] = useState<
+  const [wantsToVolunteer, setWantsToVolunteer] = useState<
     "yes" | "maybe" | "no" | null
   >(null);
-  const [draftKeen, setDraftKeen] = useState<boolean | null>(null);
-  const [draftComments, setDraftComments] = useState<string | null>(null);
+  const [decisionSource, setDecisionSource] = useState<string | null>(null);
+  const [decisionSourceOther, setDecisionSourceOther] = useState("");
+  const [comments, setComments] = useState("");
+  const [generalKeen, setGeneralKeen] = useState<boolean | null>(null);
 
   const [submitBusy, setSubmitBusy] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
-  const [done, setDone] = useState<SessionFeedbackResponse | null>(null);
+  const [submitFailedRemotely, setSubmitFailedRemotely] = useState(false);
+  const [submittedRecord, setSubmittedRecord] =
+    useState<SessionFeedbackEntry | null>(null);
+
+  // Step 3: Acknowledgement separate contact opt-in state (no preselection!)
+  const [optInCb2Draft, setOptInCb2Draft] = useState<boolean | null>(null);
+  const [optInCommDraft, setOptInCommDraft] = useState<boolean | null>(null);
+  const [optInBusy, setOptInBusy] = useState(false);
+  const [optInError, setOptInError] = useState<string | null>(null);
+  const [optInBanner, setOptInBanner] = useState<string | null>(null);
 
   const eventQuery = useQuery({
     queryKey: ["public-event", parsedEventId],
@@ -253,6 +356,7 @@ export default function SessionFeedback({
       ? eventInfo.module_code.toUpperCase()
       : null;
   const moduleCode = eventModule ?? fallbackModule;
+  const isCB1 = moduleCode === "CB1";
   const sessionMeta = SESSION_META[moduleCode] ?? SESSION_META.CB1;
 
   const nextStepText =
@@ -262,17 +366,14 @@ export default function SessionFeedback({
         : `${eventInfo.next_module_code} (${eventInfo.next_module_name})`
       : sessionMeta.nextLabel;
 
-  const existingEntry = passportMember?.feedback_entries.find(
-    (f) => f.module_code.toUpperCase() === moduleCode.toUpperCase(),
-  );
+  // Duplicate guard: check if this member already submitted feedback for this session
+  const existingEntry =
+    passportMember?.feedback_entries.find(
+      (f) => f.module_code.toUpperCase() === moduleCode.toUpperCase(),
+    ) ?? null;
 
-  const enjoyment = draftEnjoyment ?? existingEntry?.session_enjoyment ?? "loved";
-  const wantsMoreKopi = draftMoreKopi ?? existingEntry?.wants_more_kopi ?? "";
-  const wantsToVolunteer =
-    draftVolunteer ?? existingEntry?.wants_to_volunteer ?? "";
-  const keenToBeContacted =
-    draftKeen !== null ? draftKeen : (existingEntry?.keen_to_be_contacted ?? null);
-  const comments = draftComments ?? existingEntry?.comments ?? "";
+  const activeRecord = submittedRecord ?? existingEntry;
+  const isReturningDuplicate = submittedRecord === null && existingEntry !== null;
 
   function handleSwitchPerson() {
     setPassportToken(null);
@@ -282,12 +383,22 @@ export default function SessionFeedback({
     setNricLast4("");
     setUnlockError(null);
     setSubmitError(null);
-    setDraftEnjoyment(null);
-    setDraftMoreKopi(null);
-    setDraftVolunteer(null);
-    setDraftKeen(null);
-    setDraftComments(null);
-    setDone(null);
+    setSubmitFailedRemotely(false);
+    setEnjoyment(null);
+    setBrewingConfidence(null);
+    setImprovementPriority(null);
+    setImprovementOther("");
+    setWantsMoreKopi(null);
+    setWantsToVolunteer(null);
+    setDecisionSource(null);
+    setDecisionSourceOther("");
+    setComments("");
+    setGeneralKeen(null);
+    setSubmittedRecord(null);
+    setOptInCb2Draft(null);
+    setOptInCommDraft(null);
+    setOptInError(null);
+    setOptInBanner(null);
   }
 
   async function handleUnlock(event: React.FormEvent) {
@@ -339,50 +450,155 @@ export default function SessionFeedback({
     }
   }
 
-  async function handleSubmit(event: React.FormEvent) {
-    event.preventDefault();
+  async function submitFeedback() {
     setSubmitError(null);
+    setSubmitFailedRemotely(false);
 
+    if (!enjoyment) {
+      setSubmitError(
+        isCB1
+          ? "Please answer Q1: How was your kopi adventure today?"
+          : `Please let us know how you enjoyed today's ${moduleCode} session.`,
+      );
+      return;
+    }
+    if (isCB1 && !brewingConfidence) {
+      setSubmitError("Please answer Q2: Ready to brew your own cup of kopi?");
+      return;
+    }
+    if (isCB1 && !improvementPriority) {
+      setSubmitError(
+        "Please answer Q3: What would make the next session even better?",
+      );
+      return;
+    }
     if (!wantsMoreKopi) {
       setSubmitError(
-        "Please let us know if you'd like to do more of this kopi brewing.",
+        isCB1
+          ? "Please answer Q4: Shall we take this kopi thing a little further?"
+          : "Please let us know if you'd like to continue with Kopinity.",
       );
       return;
     }
     if (!wantsToVolunteer) {
       setSubmitError(
-        "Please let us know whether you'd like to volunteer and serve the community with Kopinity.",
+        isCB1
+          ? "Please answer Q5: Fancy brewing for more than just yourself?"
+          : "Please let us know whether you'd like to volunteer with Kopinity.",
       );
       return;
     }
-    if (keenToBeContacted === null) {
+    if (!isCB1 && generalKeen === null) {
       setSubmitError(
-        "Please tap either \"I'm keen — contact me!\" or \"Not right now / Maybe later\" so we know whether to prioritise contacting you.",
+        "Please let us know whether you'd like us to contact you for the next step.",
       );
       return;
     }
 
     setSubmitBusy(true);
     try {
+      const skipQ6 = Boolean(passportMember?.registration_decision_source);
       const res = await passportPost<SessionFeedbackResponse>(
         "/api/passport/feedback",
         {
           module_code: moduleCode,
           event_id: parsedEventId,
           session_enjoyment: enjoyment,
+          brewing_confidence: isCB1 ? brewingConfidence : null,
+          improvement_priority: isCB1 ? improvementPriority : null,
+          improvement_other:
+            isCB1 && improvementPriority === "something_else"
+              ? improvementOther.trim() || null
+              : null,
           wants_more_kopi: wantsMoreKopi,
           wants_to_volunteer: wantsToVolunteer,
-          keen_to_be_contacted: keenToBeContacted,
+          keen_to_be_contacted: isCB1 ? false : Boolean(generalKeen),
+          decision_source: isCB1 && !skipQ6 ? decisionSource : null,
+          decision_source_other:
+            isCB1 && !skipQ6 && decisionSource === "something_else"
+              ? decisionSourceOther.trim() || null
+              : null,
           comments: comments.trim() || null,
         },
       );
       setPassportToken(res.passport_token);
+      setSubmittedRecord(res.feedback);
       queryClient.invalidateQueries({ queryKey: ["passport-me"] });
-      setDone(res);
     } catch (err) {
-      setSubmitError((err as Error).message);
+      if (err instanceof ApiError && err.status === 409) {
+        // Duplicate prevented server-side — reload Passport so confirmation screen displays
+        await queryClient.invalidateQueries({ queryKey: ["passport-me"] });
+        return;
+      }
+      setSubmitError(
+        (err as Error).message ||
+          "We couldn't save your feedback just now. Please try again.",
+      );
+      setSubmitFailedRemotely(true);
     } finally {
       setSubmitBusy(false);
+    }
+  }
+
+  function handleFormSubmit(event: React.FormEvent) {
+    event.preventDefault();
+    void submitFeedback();
+  }
+
+  async function saveContactOptIns(record: SessionFeedbackEntry) {
+    const cb2Interested =
+      record.wants_more_kopi === "yes" || record.wants_more_kopi === "maybe";
+    const commInterested =
+      record.wants_to_volunteer === "yes" ||
+      record.wants_to_volunteer === "maybe";
+
+    const chosenCb2 =
+      optInCb2Draft !== null ? optInCb2Draft : (record.contact_opt_in_cb2 ?? null);
+    const chosenComm =
+      optInCommDraft !== null
+        ? optInCommDraft
+        : (record.contact_opt_in_community ?? null);
+
+    if (cb2Interested && chosenCb2 === null) {
+      setOptInError("Please choose whether you'd like us to send you CB2 details.");
+      return;
+    }
+    if (commInterested && chosenComm === null) {
+      setOptInError(
+        "Please choose whether you'd like us to share ways you can help your community.",
+      );
+      return;
+    }
+
+    setOptInError(null);
+    setOptInBanner(null);
+    setOptInBusy(true);
+    try {
+      const payload: {
+        contact_opt_in_cb2?: boolean;
+        contact_opt_in_community?: boolean;
+      } = {};
+      if (cb2Interested && chosenCb2 !== null) {
+        payload.contact_opt_in_cb2 = chosenCb2;
+      }
+      if (commInterested && chosenComm !== null) {
+        payload.contact_opt_in_community = chosenComm;
+      }
+
+      const res = await passportPatch<FeedbackOptInResponse>(
+        `/api/passport/feedback/${record.id}/opt-ins`,
+        payload,
+      );
+      setSubmittedRecord(res.feedback);
+      setOptInBanner(res.priority_banner);
+      queryClient.invalidateQueries({ queryKey: ["passport-me"] });
+    } catch (err) {
+      setOptInError(
+        (err as Error).message ||
+          "We couldn't save your contact preferences just now. Please try again.",
+      );
+    } finally {
+      setOptInBusy(false);
     }
   }
 
@@ -479,62 +695,256 @@ export default function SessionFeedback({
     );
   }
 
+  const firstName = getFirstName(passportMember.preferred_name);
+
   // -------------------------------------------------------------------------
-  // STEP 3: THANK-YOU CONFIRMATION (inside personal Passport)
+  // STEP 3: ACKNOWLEDGEMENT & SEPARATE CONTACT OPT-INS (Section 03)
+  // Also displayed when revisiting after submission (duplicate prevention)
   // -------------------------------------------------------------------------
-  if (done) {
-    const isKeen = done.feedback.keen_to_be_contacted;
+  if (activeRecord) {
+    const cb2Interested =
+      activeRecord.wants_more_kopi === "yes" ||
+      activeRecord.wants_more_kopi === "maybe";
+    const commInterested =
+      activeRecord.wants_to_volunteer === "yes" ||
+      activeRecord.wants_to_volunteer === "maybe";
+    const neitherInterested = !cb2Interested && !commInterested;
+
+    const currentCb2OptIn =
+      optInCb2Draft !== null
+        ? optInCb2Draft
+        : (activeRecord.contact_opt_in_cb2 ?? null);
+    const currentCommOptIn =
+      optInCommDraft !== null
+        ? optInCommDraft
+        : (activeRecord.contact_opt_in_community ?? null);
+
+    const hasSavedOptIns =
+      (!cb2Interested || activeRecord.contact_opt_in_cb2 !== null) &&
+      (!commInterested || activeRecord.contact_opt_in_community !== null);
+
+    const optInChanged =
+      (cb2Interested &&
+        optInCb2Draft !== null &&
+        optInCb2Draft !== activeRecord.contact_opt_in_cb2) ||
+      (commInterested &&
+        optInCommDraft !== null &&
+        optInCommDraft !== activeRecord.contact_opt_in_community);
+
     return (
-      <div className="mx-auto max-w-2xl">
-        <section className="overflow-hidden rounded-2xl border border-cu-border bg-cu-surface shadow-[0_6px_24px_rgba(5,53,49,0.10)]">
-          <div
-            className={`px-6 py-5 text-white ${
-              isKeen ? "bg-cu-emerald" : "bg-cu-teal-ink"
-            }`}
-          >
-            <span className="inline-flex items-center gap-2 rounded-full border border-white/25 bg-white/15 px-3 py-1 text-xs font-bold uppercase tracking-[0.06em] text-white">
-              <CheckCircleIcon className="size-4" />
-              {done.feedback.module_code} Check-In Saved to Your Passport
-            </span>
-            <h1 className="mt-3 text-[1.75rem] font-bold leading-tight text-white">
-              {isKeen
-                ? `Awesome, ${passportMember.preferred_name} — you're on our Priority List!`
-                : `Thank you, ${passportMember.preferred_name}!`}
+      <div className="mx-auto max-w-2xl space-y-5">
+        <section className="overflow-hidden rounded-2xl border border-cu-border bg-cu-surface shadow-[0_10px_32px_rgba(5,53,49,0.12)]">
+          <div aria-hidden="true" className="h-2 w-full bg-cu-teal" />
+          <div className="bg-cu-emerald px-6 py-5 text-white sm:px-7">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="inline-flex items-center gap-2 rounded-full border border-emerald-400/40 bg-emerald-500/20 px-3 py-1 text-xs font-bold uppercase tracking-[0.06em] text-emerald-200">
+                <CheckCircleIcon className="size-4" />
+                {isReturningDuplicate
+                  ? `${activeRecord.module_code} Feedback Already Submitted`
+                  : `${activeRecord.module_code} Check-In Saved`}
+              </span>
+              <button
+                type="button"
+                onClick={handleSwitchPerson}
+                className="rounded-full border border-white/20 bg-[#032623] px-3 py-1 text-xs font-semibold text-white transition hover:bg-white/15"
+              >
+                Switch person
+              </button>
+            </div>
+
+            <h1 className="mt-3 text-[1.625rem] font-bold leading-tight text-white sm:text-[1.875rem]">
+              Thank you, {firstName}!
             </h1>
+            {isReturningDuplicate && (
+              <p className="mt-1 text-sm text-cu-teal-edge/90">
+                We already have your {activeRecord.module_code} feedback safely
+                in your Passport (one submission per session).
+              </p>
+            )}
           </div>
 
           <div className="space-y-5 p-6 sm:p-8">
-            <div
-              className={`rounded-2xl border p-5 text-cu-body leading-relaxed ${
-                isKeen
-                  ? "border-cu-green/35 bg-cu-green-tint text-cu-ink"
-                  : "border-cu-teal-edge bg-cu-teal-tint text-cu-ink"
-              }`}
-            >
-              <p className="font-bold text-cu-emerald">
-                {isKeen
-                  ? "★ Priority Contact Confirmed"
-                  : "Saved to Your Kopinity Passport"}
-              </p>
-              <p className="mt-1">{done.priority_banner}</p>
-            </div>
+            {optInError && (
+              <div className="space-y-2.5">
+                <Banner tone="red">{optInError}</Banner>
+                <Button
+                  type="button"
+                  variant="secondary"
+                  disabled={optInBusy}
+                  onClick={() => void saveContactOptIns(activeRecord)}
+                >
+                  Retry saving preferences
+                </Button>
+              </div>
+            )}
 
-            <div className="flex flex-col gap-3 sm:flex-row">
+            {optInBanner && <Banner tone="green">{optInBanner}</Banner>}
+
+            {/* Branch: Neither interest */}
+            {neitherInterested && (
+              <div className="rounded-2xl border border-cu-teal-edge bg-cu-teal-tint p-5 text-cu-body leading-relaxed text-cu-ink">
+                <p className="font-bold text-cu-emerald">
+                  Once a kopi kaki, always a kopi kaki.
+                </p>
+                <p className="mt-1 text-cu-body-text">
+                  No pressure. No obligations. There&apos;s always a place for
+                  you at our table.
+                </p>
+              </div>
+            )}
+
+            {/* Branch: CB2 Yes or Maybe — Separate CB2 Contact Opt-In */}
+            {cb2Interested && (
+              <fieldset className="rounded-2xl border border-cu-teal-edge bg-cu-teal-tint/45 p-5">
+                <legend className="text-xs font-bold uppercase tracking-[0.07em] text-cu-teal-ink">
+                  Next Workshop · CB2 Espresso Techniques
+                </legend>
+                <p className="mt-1.5 text-cu-body leading-relaxed text-cu-ink">
+                  <strong>Something&apos;s brewing...</strong> Espresso. Crema.
+                  A whole new kopi adventure. Choose whether you&apos;d like us
+                  to send you the details.
+                </p>
+
+                <div className="mt-4 space-y-2.5">
+                  <label
+                    className={choiceCardClass(currentCb2OptIn === true, "green")}
+                  >
+                    <input
+                      type="radio"
+                      name="contact_opt_in_cb2"
+                      checked={currentCb2OptIn === true}
+                      onChange={() => {
+                        setOptInCb2Draft(true);
+                        setOptInError(null);
+                      }}
+                      className="mt-1 h-5 w-5 shrink-0 accent-cu-green"
+                    />
+                    <span>
+                      <span className="block text-cu-body font-bold text-cu-emerald">
+                        Yes, send me CB2 details!
+                      </span>
+                      <span className="mt-0.5 block text-sm text-cu-body-text">
+                        Put me on the priority contact list when CB2 opens.
+                      </span>
+                    </span>
+                  </label>
+
+                  <label
+                    className={choiceCardClass(currentCb2OptIn === false, "teal")}
+                  >
+                    <input
+                      type="radio"
+                      name="contact_opt_in_cb2"
+                      checked={currentCb2OptIn === false}
+                      onChange={() => {
+                        setOptInCb2Draft(false);
+                        setOptInError(null);
+                      }}
+                      className="mt-1 h-5 w-5 shrink-0 accent-cu-teal-ink"
+                    />
+                    <span className="block text-cu-body font-semibold text-cu-ink">
+                      Not right now
+                    </span>
+                  </label>
+                </div>
+              </fieldset>
+            )}
+
+            {/* Branch: Community Yes or Maybe — Separate Community Contact Opt-In */}
+            {commInterested && (
+              <fieldset className="rounded-2xl border border-cu-green/35 bg-cu-green-tint/50 p-5">
+                <legend className="text-xs font-bold uppercase tracking-[0.07em] text-cu-green">
+                  Community Service · Kopinity Volunteering
+                </legend>
+                <p className="mt-1.5 text-cu-body leading-relaxed text-cu-ink">
+                  <strong>One cup. Endless possibilities.</strong> Choose
+                  whether you&apos;d like us to share ways you can help your
+                  community.
+                </p>
+
+                <div className="mt-4 space-y-2.5">
+                  <label
+                    className={choiceCardClass(
+                      currentCommOptIn === true,
+                      "green",
+                    )}
+                  >
+                    <input
+                      type="radio"
+                      name="contact_opt_in_community"
+                      checked={currentCommOptIn === true}
+                      onChange={() => {
+                        setOptInCommDraft(true);
+                        setOptInError(null);
+                      }}
+                      className="mt-1 h-5 w-5 shrink-0 accent-cu-green"
+                    />
+                    <span>
+                      <span className="block text-cu-body font-bold text-cu-emerald">
+                        Yes, share ways I can help my community!
+                      </span>
+                      <span className="mt-0.5 block text-sm text-cu-body-text">
+                        Reach out to me about volunteering with Kopinity.
+                      </span>
+                    </span>
+                  </label>
+
+                  <label
+                    className={choiceCardClass(
+                      currentCommOptIn === false,
+                      "teal",
+                    )}
+                  >
+                    <input
+                      type="radio"
+                      name="contact_opt_in_community"
+                      checked={currentCommOptIn === false}
+                      onChange={() => {
+                        setOptInCommDraft(false);
+                        setOptInError(null);
+                      }}
+                      className="mt-1 h-5 w-5 shrink-0 accent-cu-teal-ink"
+                    />
+                    <span className="block text-cu-body font-semibold text-cu-ink">
+                      Not right now
+                    </span>
+                  </label>
+                </div>
+              </fieldset>
+            )}
+
+            {/* Save Contact Opt-Ins button (only when CB2 or Community opt-in is shown) */}
+            {(cb2Interested || commInterested) &&
+              (!hasSavedOptIns || optInChanged) && (
+                <Button
+                  type="button"
+                  disabled={optInBusy}
+                  onClick={() => void saveContactOptIns(activeRecord)}
+                  className="w-full py-3.5 text-[1.0625rem] shadow-[0_6px_18px_rgba(234,92,42,0.22)]"
+                >
+                  {optInBusy
+                    ? "Saving preferences…"
+                    : "Save my contact preferences"}
+                </Button>
+              )}
+
+            {/* Universal closing line from brief (Section 03) */}
+            <p className="rounded-xl border border-cu-line bg-cu-page px-4 py-3.5 text-center text-cu-body font-semibold italic text-cu-emerald">
+              Every great community starts somewhere. Ours starts with a cup.
+            </p>
+
+            <div className="flex flex-col gap-3 pt-1 sm:flex-row">
               <Link
                 to="/passport"
-                className="tap-target inline-flex flex-1 items-center justify-center gap-2 rounded-xl bg-cu-orange px-5 py-3.5 text-[1.0625rem] font-bold text-cu-emerald-ink shadow-[0_6px_18px_rgba(234,92,42,0.22)] transition hover:brightness-110"
+                className={`tap-target inline-flex flex-1 items-center justify-center gap-2 rounded-xl px-5 py-3.5 text-[1.0625rem] font-bold transition ${
+                  neitherInterested || (hasSavedOptIns && !optInChanged)
+                    ? "bg-cu-orange text-cu-emerald-ink shadow-[0_6px_18px_rgba(234,92,42,0.22)] hover:brightness-110"
+                    : "border border-cu-border-strong bg-cu-mist text-cu-teal-ink hover:bg-cu-teal-tint"
+                }`}
               >
-                View My Kopinity Passport &amp; Progress Board
+                View My Kopinity Passport
                 <ArrowRightIcon className="size-4" />
               </Link>
-              <Button
-                type="button"
-                variant="ghost"
-                onClick={handleSwitchPerson}
-                className="sm:w-auto"
-              >
-                Switch person
-              </Button>
             </div>
           </div>
         </section>
@@ -543,11 +953,13 @@ export default function SessionFeedback({
   }
 
   // -------------------------------------------------------------------------
-  // STEP 2: PERSONAL PASSPORT FEEDBACK FORM (locked to scanned QR module)
+  // STEP 2: PERSONAL PASSPORT FEEDBACK FORM
   // -------------------------------------------------------------------------
+  const skipQ6 = Boolean(passportMember.registration_decision_source);
+
   return (
     <div className="mx-auto max-w-2xl space-y-5">
-      {/* Personal Passport + Session Header */}
+      {/* Personal Passport + KOPINITY Header */}
       <header className="overflow-hidden rounded-2xl border border-cu-emerald bg-cu-emerald text-white shadow-[0_8px_24px_rgba(5,53,49,0.14)]">
         <div aria-hidden="true" className="h-2 w-full bg-cu-teal" />
         <div className="p-5 sm:p-7">
@@ -567,21 +979,36 @@ export default function SessionFeedback({
                 onClick={handleSwitchPerson}
                 className="rounded-full border border-white/20 bg-[#032623] px-3 py-1 text-xs font-semibold text-white transition hover:bg-white/15"
               >
-                Not {passportMember.preferred_name}? Switch
+                Not {firstName}? Switch
               </button>
             </div>
           </div>
 
-          <h1 className="mt-3.5 text-[1.625rem] font-bold leading-tight tracking-[-0.015em] text-white sm:text-[2rem]">
-            Hi {passportMember.preferred_name} — {moduleCode} 2-Min Check-In
-          </h1>
-          <p className="mt-1.5 text-cu-body leading-relaxed text-cu-teal-edge/90">
-            Quick feedback for{" "}
-            <strong className="text-white">
-              {moduleCode} — {sessionMeta.name}
-            </strong>
-            . Just 4 simple taps — no personal filler questions.
-          </p>
+          {isCB1 ? (
+            <>
+              <h1 className="mt-3.5 text-[1.625rem] font-bold leading-tight tracking-[-0.015em] text-white sm:text-[2rem]">
+                So, how was your first pour, {firstName}?
+              </h1>
+              <p className="mt-2 text-cu-body leading-relaxed text-cu-teal-edge/90">
+                A little kopi. A little discovery. Perhaps the start of
+                something bigger. A few quick taps. About 2 minutes. No exam,
+                promise!
+              </p>
+            </>
+          ) : (
+            <>
+              <h1 className="mt-3.5 text-[1.625rem] font-bold leading-tight tracking-[-0.015em] text-white sm:text-[2rem]">
+                Hi {firstName} — {moduleCode} 2-Min Check-In
+              </h1>
+              <p className="mt-1.5 text-cu-body leading-relaxed text-cu-teal-edge/90">
+                Quick feedback for{" "}
+                <strong className="text-white">
+                  {moduleCode} — {sessionMeta.name}
+                </strong>
+                . About 2 minutes. No exam, promise!
+              </p>
+            </>
+          )}
 
           {eventInfo && (
             <div className="mt-4 rounded-xl border border-white/15 bg-[#032623]/80 px-4 py-3 text-sm">
@@ -594,227 +1021,521 @@ export default function SessionFeedback({
         </div>
       </header>
 
-      <form onSubmit={handleSubmit} noValidate className="space-y-5">
-        {submitError && <Banner tone="red">{submitError}</Banner>}
-
-        <section className="space-y-7 rounded-2xl border border-cu-border bg-cu-surface p-5 shadow-[0_1px_3px_rgba(31,42,46,0.06)] sm:p-7">
-          {/* Q1: Quick Enjoyment */}
-          <fieldset>
-            <legend className="text-cu-h3 font-bold text-cu-emerald">
-              1. How did you enjoy today&apos;s {moduleCode} session?
-            </legend>
-            <div className="mt-3 grid grid-cols-1 gap-2.5 sm:grid-cols-3">
-              {ENJOYMENT_OPTIONS.map((opt) => {
-                const selected = enjoyment === opt.value;
-                return (
-                  <label
-                    key={opt.value}
-                    className={choiceCardClass(selected, "teal")}
-                  >
-                    <input
-                      type="radio"
-                      name="enjoyment"
-                      value={opt.value}
-                      checked={selected}
-                      onChange={() => setDraftEnjoyment(opt.value)}
-                      className="mt-1 h-5 w-5 shrink-0 accent-cu-teal-ink"
-                    />
-                    <span>
-                      <span className="block text-cu-body font-bold text-cu-ink">
-                        {opt.label}
-                      </span>
-                      <span className="mt-0.5 block text-xs text-cu-body-text">
-                        {opt.hint}
-                      </span>
-                    </span>
-                  </label>
-                );
-              })}
-            </div>
-          </fieldset>
-
-          {/* Q2: Do more of this kopi thing */}
-          <fieldset className="border-t border-cu-line pt-6">
-            <legend className="text-cu-h3 font-bold text-cu-emerald">
-              2. Would you like to do more of this kopi brewing?{" "}
-              <span className="text-cu-red" aria-label="required">
-                *
-              </span>
-            </legend>
-            <div className="mt-3 space-y-2.5">
-              {MORE_KOPI_OPTIONS.map((opt) => {
-                const selected = wantsMoreKopi === opt.value;
-                return (
-                  <label
-                    key={opt.value}
-                    className={choiceCardClass(selected, "teal")}
-                  >
-                    <input
-                      type="radio"
-                      name="wants_more_kopi"
-                      value={opt.value}
-                      checked={selected}
-                      onChange={() => setDraftMoreKopi(opt.value)}
-                      className="mt-1 h-5 w-5 shrink-0 accent-cu-teal-ink"
-                    />
-                    <span>
-                      <span className="block text-cu-body font-semibold text-cu-ink">
-                        {opt.label}
-                      </span>
-                      <span className="mt-0.5 block text-sm text-cu-body-text">
-                        {opt.hint}
-                      </span>
-                    </span>
-                  </label>
-                );
-              })}
-            </div>
-          </fieldset>
-
-          {/* Q3: Serve the community with Kopinity (Flexible time reassurance!) */}
-          <fieldset className="border-t border-cu-line pt-6">
-            <legend className="text-cu-h3 font-bold text-cu-emerald">
-              3. Would you like to use these skills to serve the community with
-              Kopinity?{" "}
-              <span className="text-cu-red" aria-label="required">
-                *
-              </span>
-            </legend>
-
-            <div className="mt-3 rounded-xl border border-cu-green/30 bg-cu-green-tint px-4 py-3 text-sm text-cu-ink">
-              <p className="font-bold text-cu-green">
-                Don&apos;t worry about time — it&apos;s very flexible!
-              </p>
-              <p className="mt-0.5 leading-relaxed text-cu-body-text">
-                Come only on days and hours that fit your schedule. There&apos;s
-                zero fixed commitment — even helping out once in a while warms
-                up the whole neighbourhood.
-              </p>
-            </div>
-
-            <div className="mt-3.5 space-y-2.5">
-              {VOLUNTEER_OPTIONS.map((opt) => {
-                const selected = wantsToVolunteer === opt.value;
-                return (
-                  <label
-                    key={opt.value}
-                    className={choiceCardClass(selected, "teal")}
-                  >
-                    <input
-                      type="radio"
-                      name="wants_to_volunteer"
-                      value={opt.value}
-                      checked={selected}
-                      onChange={() => setDraftVolunteer(opt.value)}
-                      className="mt-1 h-5 w-5 shrink-0 accent-cu-teal-ink"
-                    />
-                    <span>
-                      <span className="block text-cu-body font-semibold text-cu-ink">
-                        {opt.label}
-                      </span>
-                      <span className="mt-0.5 block text-sm text-cu-body-text">
-                        {opt.hint}
-                      </span>
-                    </span>
-                  </label>
-                );
-              })}
-            </div>
-          </fieldset>
-
-          {/* Q4: THE PRIORITY CTA — "I'm keen — contact me!" */}
-          <fieldset className="border-t border-cu-line pt-6">
-            <legend className="text-cu-h3 font-bold text-cu-emerald">
-              4. Would you like us to contact you for {nextStepText}?{" "}
-              <span className="text-cu-red" aria-label="required">
-                *
-              </span>
-            </legend>
-            <p className="mt-1 text-sm text-cu-body-text">
-              Spaces for each workshop are small (10 per class). People who tap{" "}
-              <strong className="text-cu-ink">
-                &ldquo;I&apos;m keen — contact me!&rdquo;
-              </strong>{" "}
-              will be contacted first!
-            </p>
-
-            <div className="mt-3.5 space-y-3">
-              <label
-                className={choiceCardClass(keenToBeContacted === true, "green")}
+      <form onSubmit={handleFormSubmit} noValidate className="space-y-5">
+        {submitError && (
+          <div className="space-y-2.5">
+            <Banner tone="red">{submitError}</Banner>
+            {submitFailedRemotely && (
+              <Button
+                type="button"
+                variant="secondary"
+                disabled={submitBusy}
+                onClick={() => void submitFeedback()}
               >
-                <input
-                  type="radio"
-                  name="keen_to_be_contacted"
-                  checked={keenToBeContacted === true}
-                  onChange={() => setDraftKeen(true)}
-                  className="mt-1 h-5 w-5 shrink-0 accent-cu-green"
+                {submitBusy ? "Retrying…" : "Retry saving"}
+              </Button>
+            )}
+          </div>
+        )}
+
+        {isCB1 ? (
+          /* =================================================================
+             CB1 IMPLEMENTATION BRIEF QUESTIONNAIRE (Q1–Q6 + One last drop...)
+             ================================================================= */
+          <section className="space-y-7 rounded-2xl border border-cu-border bg-cu-surface p-5 shadow-[0_1px_3px_rgba(31,42,46,0.06)] sm:p-7">
+            {/* Q1. How was your kopi adventure today? */}
+            <fieldset>
+              <legend className="text-cu-h3 font-bold text-cu-emerald">
+                Q1. How was your kopi adventure today?{" "}
+                <span className="text-cu-red" aria-label="required">
+                  *
+                </span>
+              </legend>
+              <div className="mt-3 space-y-2.5">
+                {CB1_Q1_OPTIONS.map((opt) => {
+                  const selected = enjoyment === opt.value;
+                  return (
+                    <label
+                      key={opt.value}
+                      className={choiceCardClass(selected, "teal")}
+                    >
+                      <input
+                        type="radio"
+                        name="cb1_q1"
+                        value={opt.value}
+                        checked={selected}
+                        onChange={() => setEnjoyment(opt.value)}
+                        className="mt-1 h-5 w-5 shrink-0 accent-cu-teal-ink"
+                      />
+                      <span className="text-cu-body font-semibold text-cu-ink">
+                        {opt.label}
+                      </span>
+                    </label>
+                  );
+                })}
+              </div>
+            </fieldset>
+
+            {/* Q2. Ready to brew your own cup of kopi? */}
+            <fieldset className="border-t border-cu-line pt-6">
+              <legend className="text-cu-h3 font-bold text-cu-emerald">
+                Q2. Ready to brew your own cup of kopi?{" "}
+                <span className="text-cu-red" aria-label="required">
+                  *
+                </span>
+              </legend>
+              <div className="mt-3 space-y-2.5">
+                {CB1_Q2_OPTIONS.map((opt) => {
+                  const selected = brewingConfidence === opt.value;
+                  return (
+                    <label
+                      key={opt.value}
+                      className={choiceCardClass(selected, "teal")}
+                    >
+                      <input
+                        type="radio"
+                        name="cb1_q2"
+                        value={opt.value}
+                        checked={selected}
+                        onChange={() => setBrewingConfidence(opt.value)}
+                        className="mt-1 h-5 w-5 shrink-0 accent-cu-teal-ink"
+                      />
+                      <span>
+                        <span className="block text-cu-body font-semibold text-cu-ink">
+                          {opt.label}
+                        </span>
+                        <span className="mt-0.5 block text-sm text-cu-body-text">
+                          {opt.hint}
+                        </span>
+                      </span>
+                    </label>
+                  );
+                })}
+              </div>
+            </fieldset>
+
+            {/* Q3. What would make the next session even better? */}
+            <fieldset className="border-t border-cu-line pt-6">
+              <legend className="text-cu-h3 font-bold text-cu-emerald">
+                Q3. What would make the next session even better?{" "}
+                <span className="text-cu-red" aria-label="required">
+                  *
+                </span>
+              </legend>
+              <p className="mt-1 text-sm text-cu-body-text">
+                Choose the one improvement that would help you most.
+              </p>
+              <div className="mt-3 space-y-2.5">
+                {CB1_Q3_OPTIONS.map((opt) => {
+                  const selected = improvementPriority === opt.value;
+                  return (
+                    <label
+                      key={opt.value}
+                      className={choiceCardClass(selected, "teal")}
+                    >
+                      <input
+                        type="radio"
+                        name="cb1_q3"
+                        value={opt.value}
+                        checked={selected}
+                        onChange={() => setImprovementPriority(opt.value)}
+                        className="mt-1 h-5 w-5 shrink-0 accent-cu-teal-ink"
+                      />
+                      <span className="text-cu-body font-semibold text-cu-ink">
+                        {opt.label}
+                      </span>
+                    </label>
+                  );
+                })}
+              </div>
+
+              {improvementPriority === "something_else" && (
+                <div className="mt-3.5">
+                  <Field
+                    label="Tell us what would help (optional)"
+                    hint="A quick note is plenty."
+                  >
+                    <input
+                      className={formInputClass}
+                      value={improvementOther}
+                      onChange={(e) => setImprovementOther(e.target.value)}
+                      maxLength={500}
+                      placeholder="Share your idea…"
+                    />
+                  </Field>
+                </div>
+              )}
+            </fieldset>
+
+            {/* Q4. Shall we take this kopi thing a little further? */}
+            <fieldset className="border-t border-cu-line pt-6">
+              <legend className="text-cu-h3 font-bold text-cu-emerald">
+                Q4. Shall we take this kopi thing a little further?{" "}
+                <span className="text-cu-red" aria-label="required">
+                  *
+                </span>
+              </legend>
+              <div className="mt-3 space-y-2.5">
+                {CB1_Q4_OPTIONS.map((opt) => {
+                  const selected = wantsMoreKopi === opt.value;
+                  return (
+                    <label
+                      key={opt.value}
+                      className={choiceCardClass(selected, "teal")}
+                    >
+                      <input
+                        type="radio"
+                        name="cb1_q4"
+                        value={opt.value}
+                        checked={selected}
+                        onChange={() => setWantsMoreKopi(opt.value)}
+                        className="mt-1 h-5 w-5 shrink-0 accent-cu-teal-ink"
+                      />
+                      <span>
+                        <span className="block text-cu-body font-semibold text-cu-ink">
+                          {opt.label}
+                        </span>
+                        <span className="mt-0.5 block text-sm text-cu-body-text">
+                          {opt.hint}
+                        </span>
+                      </span>
+                    </label>
+                  );
+                })}
+              </div>
+            </fieldset>
+
+            {/* Q5. Fancy brewing for more than just yourself? */}
+            <fieldset className="border-t border-cu-line pt-6">
+              <legend className="text-cu-h3 font-bold text-cu-emerald">
+                Q5. Fancy brewing for more than just yourself?{" "}
+                <span className="text-cu-red" aria-label="required">
+                  *
+                </span>
+              </legend>
+              <p className="mt-1.5 rounded-xl border border-cu-teal-edge bg-cu-teal-tint/55 px-4 py-3 text-sm leading-relaxed text-cu-ink">
+                Imagine bringing neighbours together over a cup of kopi. Choose
+                when you can help; once you accept a shift, your team counts on
+                you.
+              </p>
+              <div className="mt-3.5 space-y-2.5">
+                {CB1_Q5_OPTIONS.map((opt) => {
+                  const selected = wantsToVolunteer === opt.value;
+                  return (
+                    <label
+                      key={opt.value}
+                      className={choiceCardClass(selected, "teal")}
+                    >
+                      <input
+                        type="radio"
+                        name="cb1_q5"
+                        value={opt.value}
+                        checked={selected}
+                        onChange={() => setWantsToVolunteer(opt.value)}
+                        className="mt-1 h-5 w-5 shrink-0 accent-cu-teal-ink"
+                      />
+                      <span>
+                        <span className="block text-cu-body font-semibold text-cu-ink">
+                          {opt.label}
+                        </span>
+                        {opt.hint && (
+                          <span className="mt-0.5 block text-sm text-cu-body-text">
+                            {opt.hint}
+                          </span>
+                        )}
+                      </span>
+                    </label>
+                  );
+                })}
+              </div>
+            </fieldset>
+
+            {/* Q6. Campaign Attribution — skipped automatically if captured at registration */}
+            {!skipQ6 && (
+              <fieldset className="border-t border-cu-line pt-6">
+                <div className="flex flex-wrap items-baseline justify-between gap-2">
+                  <legend className="text-cu-h3 font-bold text-cu-emerald">
+                    Q6. So, who or what got you into this kopi adventure?
+                  </legend>
+                  <span className="rounded-full border border-cu-border bg-cu-panel px-2.5 py-0.5 text-xs font-semibold text-cu-body-text">
+                    Optional
+                  </span>
+                </div>
+                <p className="mt-1 text-sm text-cu-body-text">
+                  What most influenced your decision to sign up? Choose one.
+                </p>
+                <div className="mt-3 space-y-2.5">
+                  {ATTRIBUTION_SOURCE_OPTIONS.map((opt) => {
+                    const selected = decisionSource === opt.value;
+                    return (
+                      <label
+                        key={opt.value}
+                        className={choiceCardClass(selected, "teal")}
+                      >
+                        <input
+                          type="radio"
+                          name="cb1_q6"
+                          value={opt.value}
+                          checked={selected}
+                          onChange={() => setDecisionSource(opt.value)}
+                          className="mt-1 h-5 w-5 shrink-0 accent-cu-teal-ink"
+                        />
+                        <span className="text-cu-body font-semibold text-cu-ink">
+                          {opt.label}
+                        </span>
+                      </label>
+                    );
+                  })}
+                </div>
+
+                {decisionSource !== null && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setDecisionSource(null);
+                      setDecisionSourceOther("");
+                    }}
+                    className="mt-2.5 text-xs font-bold text-cu-teal-ink underline underline-offset-4 hover:text-cu-emerald"
+                  >
+                    Clear choice (skip this question)
+                  </button>
+                )}
+
+                {decisionSource === "something_else" && (
+                  <div className="mt-3.5">
+                    <Field
+                      label="Tell us where you heard about us (optional)"
+                      hint="E.g. a specific community group or partner."
+                    >
+                      <input
+                        className={formInputClass}
+                        value={decisionSourceOther}
+                        onChange={(e) => setDecisionSourceOther(e.target.value)}
+                        maxLength={300}
+                        placeholder="Optional detail…"
+                      />
+                    </Field>
+                  </div>
+                )}
+              </fieldset>
+            )}
+
+            {/* One last drop... (optional) */}
+            <div className="border-t border-cu-line pt-6">
+              <Field
+                label="One last drop... (optional)"
+                hint="What surprised you today? Something you loved? Something we could do better?"
+              >
+                <textarea
+                  rows={3}
+                  className={formInputClass}
+                  value={comments}
+                  onChange={(e) => setComments(e.target.value)}
+                  maxLength={1000}
+                  placeholder="Spill the beans..."
                 />
-                <span className="min-w-0 flex-1">
-                  <span className="flex flex-wrap items-center gap-2">
-                    <span className="text-[1.0625rem] font-bold text-cu-emerald">
+              </Field>
+            </div>
+
+            <div className="border-t border-cu-line pt-5">
+              <Button
+                type="submit"
+                disabled={submitBusy}
+                className="w-full py-3.5 text-[1.0625rem] shadow-[0_6px_18px_rgba(234,92,42,0.22)]"
+              >
+                {submitBusy ? "Saving…" : "That's a wrap!"}
+                <ArrowRightIcon className="size-4" />
+              </Button>
+            </div>
+          </section>
+        ) : (
+          /* =================================================================
+             CB2–CB7 / COMMUNITY 2-MINUTE CHECK-IN (no preselected answers)
+             ================================================================= */
+          <section className="space-y-7 rounded-2xl border border-cu-border bg-cu-surface p-5 shadow-[0_1px_3px_rgba(31,42,46,0.06)] sm:p-7">
+            <fieldset>
+              <legend className="text-cu-h3 font-bold text-cu-emerald">
+                1. How did you enjoy today&apos;s {moduleCode} session?{" "}
+                <span className="text-cu-red" aria-label="required">
+                  *
+                </span>
+              </legend>
+              <div className="mt-3 space-y-2.5">
+                {GENERAL_ENJOYMENT_OPTIONS.map((opt) => {
+                  const selected = enjoyment === opt.value;
+                  return (
+                    <label
+                      key={opt.value}
+                      className={choiceCardClass(selected, "teal")}
+                    >
+                      <input
+                        type="radio"
+                        name="gen_enjoyment"
+                        value={opt.value}
+                        checked={selected}
+                        onChange={() => setEnjoyment(opt.value)}
+                        className="mt-1 h-5 w-5 shrink-0 accent-cu-teal-ink"
+                      />
+                      <span className="text-cu-body font-semibold text-cu-ink">
+                        {opt.label}
+                      </span>
+                    </label>
+                  );
+                })}
+              </div>
+            </fieldset>
+
+            <fieldset className="border-t border-cu-line pt-6">
+              <legend className="text-cu-h3 font-bold text-cu-emerald">
+                2. Shall we take this kopi thing a little further?{" "}
+                <span className="text-cu-red" aria-label="required">
+                  *
+                </span>
+              </legend>
+              <div className="mt-3 space-y-2.5">
+                {GENERAL_MORE_KOPI_OPTIONS.map((opt) => {
+                  const selected = wantsMoreKopi === opt.value;
+                  return (
+                    <label
+                      key={opt.value}
+                      className={choiceCardClass(selected, "teal")}
+                    >
+                      <input
+                        type="radio"
+                        name="gen_more_kopi"
+                        value={opt.value}
+                        checked={selected}
+                        onChange={() => setWantsMoreKopi(opt.value)}
+                        className="mt-1 h-5 w-5 shrink-0 accent-cu-teal-ink"
+                      />
+                      <span>
+                        <span className="block text-cu-body font-semibold text-cu-ink">
+                          {opt.label}
+                        </span>
+                        <span className="mt-0.5 block text-sm text-cu-body-text">
+                          {opt.hint}
+                        </span>
+                      </span>
+                    </label>
+                  );
+                })}
+              </div>
+            </fieldset>
+
+            <fieldset className="border-t border-cu-line pt-6">
+              <legend className="text-cu-h3 font-bold text-cu-emerald">
+                3. Fancy brewing for more than just yourself?{" "}
+                <span className="text-cu-red" aria-label="required">
+                  *
+                </span>
+              </legend>
+              <p className="mt-1.5 rounded-xl border border-cu-teal-edge bg-cu-teal-tint/55 px-4 py-3 text-sm leading-relaxed text-cu-ink">
+                Imagine bringing neighbours together over a cup of kopi. Choose
+                when you can help; once you accept a shift, your team counts on
+                you.
+              </p>
+              <div className="mt-3.5 space-y-2.5">
+                {GENERAL_VOLUNTEER_OPTIONS.map((opt) => {
+                  const selected = wantsToVolunteer === opt.value;
+                  return (
+                    <label
+                      key={opt.value}
+                      className={choiceCardClass(selected, "teal")}
+                    >
+                      <input
+                        type="radio"
+                        name="gen_volunteer"
+                        value={opt.value}
+                        checked={selected}
+                        onChange={() => setWantsToVolunteer(opt.value)}
+                        className="mt-1 h-5 w-5 shrink-0 accent-cu-teal-ink"
+                      />
+                      <span>
+                        <span className="block text-cu-body font-semibold text-cu-ink">
+                          {opt.label}
+                        </span>
+                        <span className="mt-0.5 block text-sm text-cu-body-text">
+                          {opt.hint}
+                        </span>
+                      </span>
+                    </label>
+                  );
+                })}
+              </div>
+            </fieldset>
+
+            <fieldset className="border-t border-cu-line pt-6">
+              <legend className="text-cu-h3 font-bold text-cu-emerald">
+                4. Would you like us to contact you for {nextStepText}?{" "}
+                <span className="text-cu-red" aria-label="required">
+                  *
+                </span>
+              </legend>
+              <div className="mt-3 space-y-2.5">
+                <label
+                  className={choiceCardClass(generalKeen === true, "green")}
+                >
+                  <input
+                    type="radio"
+                    name="gen_keen"
+                    checked={generalKeen === true}
+                    onChange={() => setGeneralKeen(true)}
+                    className="mt-1 h-5 w-5 shrink-0 accent-cu-green"
+                  />
+                  <span>
+                    <span className="block text-cu-body font-bold text-cu-emerald">
                       I&apos;m keen — contact me!
                     </span>
-                    <span className="rounded-full bg-cu-green px-2.5 py-0.5 text-xs font-bold text-white">
-                      Priority Contact
+                    <span className="mt-0.5 block text-sm text-cu-body-text">
+                      Put me on the priority contact list for {nextStepText}.
                     </span>
                   </span>
-                  <span className="mt-1 block text-sm text-cu-body-text">
-                    Put me at the top of the contact list for{" "}
-                    <strong className="text-cu-ink">{nextStepText}</strong>.
-                  </span>
-                </span>
-              </label>
-
-              <label
-                className={choiceCardClass(keenToBeContacted === false, "teal")}
-              >
-                <input
-                  type="radio"
-                  name="keen_to_be_contacted"
-                  checked={keenToBeContacted === false}
-                  onChange={() => setDraftKeen(false)}
-                  className="mt-1 h-5 w-5 shrink-0 accent-cu-teal-ink"
-                />
-                <span>
-                  <span className="block text-[1.0625rem] font-semibold text-cu-ink">
+                </label>
+                <label
+                  className={choiceCardClass(generalKeen === false, "teal")}
+                >
+                  <input
+                    type="radio"
+                    name="gen_keen"
+                    checked={generalKeen === false}
+                    onChange={() => setGeneralKeen(false)}
+                    className="mt-1 h-5 w-5 shrink-0 accent-cu-teal-ink"
+                  />
+                  <span className="block text-cu-body font-semibold text-cu-ink">
                     Not right now / Maybe later
                   </span>
-                  <span className="mt-0.5 block text-sm text-cu-body-text">
-                    No pressure at all! We&apos;ll keep your Kopinity Passport
-                    ready and only reach out if extra spots open later.
-                  </span>
-                </span>
-              </label>
+                </label>
+              </div>
+            </fieldset>
+
+            <div className="border-t border-cu-line pt-6">
+              <Field
+                label="One last drop... (optional)"
+                hint="What surprised you today? Something you loved? Something we could do better?"
+              >
+                <textarea
+                  rows={3}
+                  className={formInputClass}
+                  value={comments}
+                  onChange={(e) => setComments(e.target.value)}
+                  maxLength={1000}
+                  placeholder="Spill the beans..."
+                />
+              </Field>
             </div>
-          </fieldset>
 
-          {/* Q5: Optional short comment */}
-          <div className="border-t border-cu-line pt-6">
-            <Field
-              label="Anything else you'd like to share? (Optional)"
-              hint="E.g. preferred days, questions about Kopinity, or a shout-out to your trainer."
-            >
-              <textarea
-                rows={3}
-                className={formInputClass}
-                value={comments}
-                onChange={(e) => setDraftComments(e.target.value)}
-                placeholder="Optional short note…"
-              />
-            </Field>
-          </div>
-
-          <div className="border-t border-cu-line pt-5">
-            <Button
-              type="submit"
-              disabled={submitBusy}
-              className="w-full py-3.5 text-[1.0625rem] shadow-[0_6px_18px_rgba(234,92,42,0.22)]"
-            >
-              {submitBusy ? "Sending…" : `Submit ${moduleCode} 2-Min Check-In`}
-              <ArrowRightIcon className="size-4" />
-            </Button>
-          </div>
-        </section>
+            <div className="border-t border-cu-line pt-5">
+              <Button
+                type="submit"
+                disabled={submitBusy}
+                className="w-full py-3.5 text-[1.0625rem] shadow-[0_6px_18px_rgba(234,92,42,0.22)]"
+              >
+                {submitBusy ? "Saving…" : "That's a wrap!"}
+                <ArrowRightIcon className="size-4" />
+              </Button>
+            </div>
+          </section>
+        )}
       </form>
     </div>
   );

@@ -12,6 +12,7 @@ import { useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { get, post } from "../api/client";
 import type {
+  CB1Analytics,
   FeedbackQueueItem,
   FeedbackQueueResponse,
   ScheduledEvent,
@@ -44,9 +45,38 @@ type QueueFilter =
   | "volunteer_yes";
 
 const ENJOYMENT_LABELS: Record<string, string> = {
-  loved: "Loved it",
-  good: "Good",
-  okay: "Could be better",
+  loved: "Loved it!",
+  good: "Pretty good!",
+  okay: "Not quite my cup of kopi",
+};
+
+const CONFIDENCE_LABELS: Record<string, string> = {
+  confident: "Bring on the beans!",
+  getting_there: "Getting there!",
+  needs_guidance: "Kopi lifeline",
+};
+
+const IMPROVEMENT_LABELS: Record<string, string> = {
+  more_hands_on: "More hands-on brewing",
+  more_tasting: "More kopi tasting",
+  more_tips: "More tips & explanations",
+  slower_pace: "A slower pace",
+  more_questions: "More time for questions",
+  just_right: "Just right for me",
+  something_else: "Something else",
+};
+
+const SOURCE_LABELS: Record<string, string> = {
+  friend_family: "Friend / neighbour / family",
+  whatsapp: "WhatsApp",
+  facebook_instagram: "Facebook / Instagram",
+  poster_flyer: "Poster / banner / flyer",
+  aac_rn_cc: "AAC / RN / CC",
+  onepa: "onePA",
+  kopinity_event: "KOPINITY event / demo",
+  kopinity_website: "KOPINITY website",
+  something_else: "Something else",
+  unknown: "Can't quite remember",
 };
 
 const INTEREST_LABELS: Record<string, string> = {
@@ -97,11 +127,18 @@ function exportPriorityCsv(items: FeedbackQueueItem[]) {
     "WhatsApp Consent",
     "Session Completed",
     "Next Step Target",
-    "Keen — Contact Me",
-    "Wants More Kopi",
-    "Wants to Volunteer (Kopinity)",
-    "Session Enjoyment",
-    "Comments",
+    "CB2 Contact Opt-In",
+    "Community Contact Opt-In",
+    "Overall Priority Opt-In",
+    "CB2 Interest",
+    "Community Interest",
+    "Session Satisfaction",
+    "Brewing Confidence (Self-Report)",
+    "Improvement Priority",
+    "Improvement Detail",
+    "Decision Source",
+    "Decision Source Detail",
+    "Reflection (Private)",
     "Submitted (SGT)",
   ];
   const lines = [
@@ -116,10 +153,32 @@ function exportPriorityCsv(items: FeedbackQueueItem[]) {
         item.whatsapp_consent ? "Yes" : "No",
         item.module_code,
         item.next_module_code ?? "",
+        item.contact_opt_in_cb2 === true
+          ? "Yes"
+          : item.contact_opt_in_cb2 === false
+            ? "No"
+            : "",
+        item.contact_opt_in_community === true
+          ? "Yes"
+          : item.contact_opt_in_community === false
+            ? "No"
+            : "",
         item.keen_to_be_contacted ? "Yes" : "No",
         INTEREST_LABELS[item.wants_more_kopi] ?? item.wants_more_kopi,
         INTEREST_LABELS[item.wants_to_volunteer] ?? item.wants_to_volunteer,
         ENJOYMENT_LABELS[item.session_enjoyment] ?? item.session_enjoyment,
+        item.brewing_confidence
+          ? (CONFIDENCE_LABELS[item.brewing_confidence] ?? item.brewing_confidence)
+          : "",
+        item.improvement_priority
+          ? (IMPROVEMENT_LABELS[item.improvement_priority] ??
+              item.improvement_priority)
+          : "",
+        item.improvement_other ?? "",
+        item.decision_source
+          ? (SOURCE_LABELS[item.decision_source] ?? item.decision_source)
+          : "",
+        item.decision_source_other ?? "",
         item.comments ?? "",
         formatDateTime(item.submitted_at),
       ]
@@ -146,6 +205,7 @@ export default function FeedbackQueue() {
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState<QueueFilter>("all");
   const [telemetryOpen, setTelemetryOpen] = useState(true);
+  const [intelligenceOpen, setIntelligenceOpen] = useState(false);
   const [enrolPicks, setEnrolPicks] = useState<Record<number, string>>({});
   const [copiedPath, setCopiedPath] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -154,6 +214,11 @@ export default function FeedbackQueue() {
   const feedback = useQuery({
     queryKey: ["feedback-queue"],
     queryFn: () => get<FeedbackQueueResponse>("/api/feedback"),
+  });
+
+  const analytics = useQuery({
+    queryKey: ["feedback-analytics"],
+    queryFn: () => get<CB1Analytics>("/api/feedback/analytics"),
   });
 
   const events = useQuery({
@@ -313,6 +378,17 @@ export default function FeedbackQueue() {
 
         {/* Response summary pills */}
         <div className="mt-3 flex flex-wrap gap-1.5">
+          {item.contact_opt_in_cb2 === true && (
+            <span className="rounded-md border border-cu-green/35 bg-cu-green-tint px-2 py-0.5 text-[11px] font-bold text-cu-green">
+              ★ CB2 Contact Opt-In
+            </span>
+          )}
+          {item.contact_opt_in_community === true && (
+            <span className="rounded-md border border-cu-teal-edge bg-cu-teal-tint px-2 py-0.5 text-[11px] font-bold text-cu-teal-ink">
+              ★ Community Contact Opt-In
+            </span>
+          )}
+
           <span
             className={`rounded-md border px-2 py-0.5 text-[11px] font-bold ${
               item.wants_to_volunteer === "yes"
@@ -322,7 +398,7 @@ export default function FeedbackQueue() {
                   : "border-cu-border bg-cu-line-soft text-cu-body-text"
             }`}
           >
-            Kopinity Volunteer:{" "}
+            Community Interest:{" "}
             {INTEREST_LABELS[item.wants_to_volunteer] ?? item.wants_to_volunteer}
           </span>
 
@@ -333,14 +409,41 @@ export default function FeedbackQueue() {
                 : "border-cu-border bg-cu-line-soft text-cu-body-text"
             }`}
           >
-            More Kopi:{" "}
+            CB2 Interest:{" "}
             {INTEREST_LABELS[item.wants_more_kopi] ?? item.wants_more_kopi}
           </span>
 
           <span className="rounded-md border border-cu-border bg-white px-2 py-0.5 text-[11px] font-medium text-cu-body-text">
-            Session:{" "}
+            Satisfaction:{" "}
             {ENJOYMENT_LABELS[item.session_enjoyment] ?? item.session_enjoyment}
           </span>
+
+          {item.brewing_confidence && (
+            <span className="rounded-md border border-cu-border bg-white px-2 py-0.5 text-[11px] font-medium text-cu-body-text">
+              Confidence:{" "}
+              {CONFIDENCE_LABELS[item.brewing_confidence] ??
+                item.brewing_confidence}
+            </span>
+          )}
+
+          {item.improvement_priority && (
+            <span className="rounded-md border border-cu-amber/25 bg-cu-amber-tint/50 px-2 py-0.5 text-[11px] font-medium text-cu-amber">
+              Improve:{" "}
+              {IMPROVEMENT_LABELS[item.improvement_priority] ??
+                item.improvement_priority}
+              {item.improvement_other ? ` (${item.improvement_other})` : ""}
+            </span>
+          )}
+
+          {item.decision_source && (
+            <span className="rounded-md border border-cu-border bg-cu-page px-2 py-0.5 text-[11px] font-medium text-cu-body-text">
+              Source:{" "}
+              {SOURCE_LABELS[item.decision_source] ?? item.decision_source}
+              {item.decision_source_other
+                ? ` (${item.decision_source_other})`
+                : ""}
+            </span>
+          )}
 
           <span
             className={`rounded-md border px-2 py-0.5 text-[11px] font-semibold ${
@@ -541,7 +644,10 @@ export default function FeedbackQueue() {
                 <div className="flex items-center gap-2">
                   <button
                     type="button"
-                    onClick={() => feedback.refetch()}
+                    onClick={() => {
+                      feedback.refetch();
+                      analytics.refetch();
+                    }}
                     disabled={feedback.isFetching}
                     className="inline-flex items-center gap-1.5 rounded-xl border border-cu-border-strong bg-white px-3 py-1.5 text-xs font-semibold text-cu-teal-ink transition hover:bg-cu-teal-tint disabled:opacity-50"
                   >
@@ -584,6 +690,209 @@ export default function FeedbackQueue() {
             </div>
           </div>
         </TelemetryBar>
+
+        {/* Section 07 Aggregate CB1 Cohort & Campaign Intelligence */}
+        {analytics.data && (
+          <TelemetryBar
+            title="CB1 Cohort & Campaign Channel Intelligence (Aggregate)"
+            badge="INSIGHTS"
+            open={intelligenceOpen}
+            onToggle={() => setIntelligenceOpen((v) => !v)}
+          >
+            <div className="space-y-4">
+              <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+                <TelemetryStat
+                  label="CB1 Completion"
+                  value={
+                    analytics.data.feedback_completion_pct !== null
+                      ? `${analytics.data.feedback_completion_pct}%`
+                      : "N/A"
+                  }
+                  hint={`${analytics.data.cb1_feedback_count} feedback / ${analytics.data.cb1_attendees} attended`}
+                  tone="teal"
+                />
+                <TelemetryStat
+                  label="CB2 Opt-Ins vs Enrols"
+                  value={`${analytics.data.cb2_contact_opt_ins} → ${analytics.data.cb2_actual_enrolments}`}
+                  hint={`${analytics.data.cb2_interest_counts.yes ?? 0} yes · ${analytics.data.cb2_interest_counts.maybe ?? 0} maybe · ${analytics.data.cb2_actual_attendance} attended`}
+                  tone="green"
+                />
+                <TelemetryStat
+                  label="Community Opt-Ins"
+                  value={analytics.data.community_contact_opt_ins}
+                  hint={`${analytics.data.community_interest_counts.yes ?? 0} yes · ${analytics.data.community_interest_counts.maybe ?? 0} maybe · ${analytics.data.actual_deployable_volunteers} deployable`}
+                  tone="amber"
+                />
+                <TelemetryStat
+                  label="Attribution Coverage"
+                  value={
+                    analytics.data.attribution_coverage_pct !== null
+                      ? `${analytics.data.attribution_coverage_pct}%`
+                      : "N/A"
+                  }
+                  hint={`${analytics.data.attribution_known_count} known · ${analytics.data.attribution_unknown_count} unknown · ${analytics.data.attribution_blank_count} blank`}
+                />
+              </div>
+
+              <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
+                {/* Satisfaction */}
+                <div className="rounded-xl border border-cu-line-soft bg-[#f8fafb] p-3.5 text-xs">
+                  <p className="font-bold uppercase tracking-[0.06em] text-cu-body-text">
+                    Q1 · Satisfaction
+                  </p>
+                  <ul className="mt-2 space-y-1.5">
+                    {(["loved", "good", "okay"] as const).map((k) => (
+                      <li key={k} className="flex justify-between gap-2">
+                        <span className="text-cu-ink">{ENJOYMENT_LABELS[k]}</span>
+                        <span className="font-bold tabular-nums text-cu-teal-ink">
+                          {analytics.data.satisfaction_counts[k] ?? 0}
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+
+                {/* Confidence (Self-report) */}
+                <div className="rounded-xl border border-cu-line-soft bg-[#f8fafb] p-3.5 text-xs">
+                  <p className="font-bold uppercase tracking-[0.06em] text-cu-body-text">
+                    Q2 · Brewing Confidence
+                  </p>
+                  <p className="text-[11px] text-cu-muted">
+                    Self-report only (not competency)
+                  </p>
+                  <ul className="mt-2 space-y-1.5">
+                    {(["confident", "getting_there", "needs_guidance"] as const).map(
+                      (k) => (
+                        <li key={k} className="flex justify-between gap-2">
+                          <span className="text-cu-ink">{CONFIDENCE_LABELS[k]}</span>
+                          <span className="font-bold tabular-nums text-cu-teal-ink">
+                            {analytics.data.confidence_counts[k] ?? 0}
+                          </span>
+                        </li>
+                      ),
+                    )}
+                  </ul>
+                </div>
+
+                {/* Ranked Improvement Priorities */}
+                <div className="rounded-xl border border-cu-line-soft bg-[#f8fafb] p-3.5 text-xs">
+                  <p className="font-bold uppercase tracking-[0.06em] text-cu-body-text">
+                    Q3 · Ranked Improvements
+                  </p>
+                  {analytics.data.ranked_improvements.length === 0 ? (
+                    <p className="mt-2 text-cu-body-text">No CB1 responses yet.</p>
+                  ) : (
+                    <ol className="mt-2 space-y-1.5">
+                      {analytics.data.ranked_improvements.map((imp, idx) => (
+                        <li key={imp.code} className="flex justify-between gap-2">
+                          <span className="text-cu-ink">
+                            {idx + 1}. {imp.label}
+                          </span>
+                          <span className="font-bold tabular-nums text-cu-teal-ink">
+                            {imp.count}
+                          </span>
+                        </li>
+                      ))}
+                    </ol>
+                  )}
+                </div>
+              </div>
+
+              {/* Channel Attribution Table (Decision Source separate from First Awareness & UTM) */}
+              <div className="rounded-xl border border-cu-line-soft bg-[#f8fafb] p-3.5 text-xs">
+                <div className="flex flex-wrap items-baseline justify-between gap-2">
+                  <p className="font-bold uppercase tracking-[0.06em] text-cu-body-text">
+                    Q6 · Decision-Source Channel Performance
+                  </p>
+                  <span className="text-[11px] text-cu-body-text">
+                    Spend / staff hours not recorded yet (cost metrics marked N/A)
+                  </span>
+                </div>
+
+                {analytics.data.decision_source_channels.length === 0 ? (
+                  <p className="mt-2 text-cu-body-text">
+                    No attributed channels recorded yet.
+                  </p>
+                ) : (
+                  <div className="mt-2.5 overflow-x-auto">
+                    <table className="w-full min-w-[540px] border-collapse text-left">
+                      <thead>
+                        <tr className="border-b border-cu-border text-[11px] font-bold uppercase text-cu-body-text">
+                          <th className="py-1.5 pr-3">Channel</th>
+                          <th className="py-1.5 px-2 text-right">Registered</th>
+                          <th className="py-1.5 px-2 text-right">CB1 Attended</th>
+                          <th className="py-1.5 px-2 text-right">CB1 Feedback</th>
+                          <th className="py-1.5 px-2 text-right">CB2 Enrols</th>
+                          <th className="py-1.5 px-2 text-right">Deployable</th>
+                          <th className="py-1.5 pl-2 text-right">Cost / Learner</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-cu-line-soft">
+                        {analytics.data.decision_source_channels.map((row) => (
+                          <tr key={row.channel}>
+                            <td className="py-1.5 pr-3 font-semibold text-cu-ink">
+                              {row.label}
+                            </td>
+                            <td className="py-1.5 px-2 text-right tabular-nums">
+                              {row.registrations}
+                            </td>
+                            <td className="py-1.5 px-2 text-right tabular-nums">
+                              {row.cb1_attendees}
+                            </td>
+                            <td className="py-1.5 px-2 text-right tabular-nums">
+                              {row.cb1_feedback_count}
+                            </td>
+                            <td className="py-1.5 px-2 text-right tabular-nums font-bold text-cu-green">
+                              {row.cb2_enrolments}
+                            </td>
+                            <td className="py-1.5 px-2 text-right tabular-nums">
+                              {row.deployable_volunteers}
+                            </td>
+                            <td className="py-1.5 pl-2 text-right text-cu-muted">
+                              {row.cost_per_converted !== null
+                                ? `$${row.cost_per_converted.toFixed(2)}`
+                                : "N/A"}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+
+                {(Object.keys(analytics.data.first_awareness_channels).length > 0 ||
+                  Object.keys(analytics.data.observed_utm_channels).length > 0) && (
+                  <div className="mt-3 flex flex-wrap gap-4 border-t border-cu-line pt-2.5 text-[11px] text-cu-body-text">
+                    {Object.keys(analytics.data.first_awareness_channels).length >
+                      0 && (
+                      <div>
+                        <strong className="text-cu-ink">
+                          First Awareness (separate):
+                        </strong>{" "}
+                        {Object.entries(analytics.data.first_awareness_channels)
+                          .map(
+                            ([k, v]) => `${SOURCE_LABELS[k] ?? k} (${v})`,
+                          )
+                          .join(" · ")}
+                      </div>
+                    )}
+                    {Object.keys(analytics.data.observed_utm_channels).length >
+                      0 && (
+                      <div>
+                        <strong className="text-cu-ink">
+                          Observed QR / UTM Links (separate):
+                        </strong>{" "}
+                        {Object.entries(analytics.data.observed_utm_channels)
+                          .map(([k, v]) => `${k} (${v})`)
+                          .join(" · ")}
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+            </div>
+          </TelemetryBar>
+        )}
 
         {error && <Banner tone="red">{error}</Banner>}
         {notice && (
