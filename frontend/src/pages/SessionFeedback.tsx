@@ -755,12 +755,23 @@ export default function SessionFeedback({
             <h1 className="mt-3 text-[1.625rem] font-bold leading-tight text-white sm:text-[1.875rem]">
               Thank you, {firstName}!
             </h1>
-            {isReturningDuplicate && (
+            {isReturningDuplicate ? (
               <p className="mt-1 text-sm text-cu-teal-edge/90">
-                We already have your {activeRecord.module_code} feedback safely
-                in your Passport (one submission per session).
+                We already have your {activeRecord.module_code} feedback
+                {activeRecord.module_code !== "COMMUNITY"
+                  ? " and stamp"
+                  : ""}{" "}
+                safely in your Passport (one submission per session).
               </p>
-            )}
+            ) : activeRecord.module_code !== "COMMUNITY" ? (
+              <p className="mt-1 text-sm text-cu-teal-edge/90">
+                Your{" "}
+                <strong className="text-white">
+                  {activeRecord.module_code}
+                </strong>{" "}
+                stamp has been added to your Kopinity Passport!
+              </p>
+            ) : null}
           </div>
 
           <div className="space-y-5 p-6 sm:p-8">

@@ -347,8 +347,9 @@ export default function Passport() {
                   />
                 </div>
                 <p className="mt-2.5 text-xs leading-relaxed text-cu-teal-edge/85">
-                  Complete CB1, CB2, CB3, and CB4 in any order (trainer sign-off
-                  required) to become a Deployable Community Barista.
+                  Complete CB1, CB2, CB3, and CB4 in any order — scan the
+                  end-of-class QR check-in to collect each stamp and become a
+                  Deployable Community Barista.
                 </p>
               </div>
             </div>

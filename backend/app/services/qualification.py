@@ -10,6 +10,7 @@
 
 from __future__ import annotations
 
+from datetime import datetime
 from dataclasses import dataclass, field
 
 from sqlalchemy import select
@@ -216,6 +217,93 @@ def approve(
             "module_id": qualification.module_id,
             "is_override": is_override,
             "reason": reason,
+        },
+    )
+    return qualification
+
+
+def award_from_feedback(
+    db: Session,
+    person: Person,
+    module_code: str,
+    *,
+    awarded_at: datetime | None = None,
+    pathway_code: str = COMMUNITY_BARISTA,
+) -> Qualification | None:
+    """Award an approved module stamp when a participant completes end-of-class QR feedback.
+
+    Classes display a physical QR code at the end of each module (CB1–CB7), so
+    completing that session's feedback certifies completion and unlocks the
+    stamp immediately on the member's Passport and Admin views. Does nothing
+    for non-module codes (e.g. ``COMMUNITY``) and never un-revokes an
+    explicitly revoked qualification.
+    """
+    code = module_code.strip().upper()
+    module = db.scalar(
+        select(Module)
+        .join(Pathway)
+        .where(Pathway.code == pathway_code, Module.code == code)
+    )
+    if module is None:
+        module = db.scalar(select(Module).where(Module.code == code))
+    if module is None:
+        return None
+
+    ts = awarded_at or utcnow()
+    existing = db.scalar(
+        select(Qualification).where(
+            Qualification.person_id == person.id,
+            Qualification.module_id == module.id,
+        )
+    )
+    if existing is not None:
+        if existing.status == "approved" and existing.is_effective:
+            return existing
+        if existing.status == "revoked":
+            return existing
+        previous_status = existing.status
+        existing.status = "approved"
+        existing.achieved_at = existing.achieved_at or ts
+        existing.approved_at = ts
+        existing.expires_at = None
+        audit.record(
+            db,
+            action="qualification.approved",
+            entity_type="qualification",
+            entity_id=existing.id,
+            actor_type="system",
+            summary=f"{person.preferred_name} earned {module.code} stamp via post-session feedback",
+            detail={
+                "person_id": person.id,
+                "module": module.code,
+                "source": "session_feedback",
+                "promoted_from": previous_status,
+            },
+        )
+        return existing
+
+    qualification = Qualification(
+        person_id=person.id,
+        module_id=module.id,
+        status="approved",
+        achieved_at=ts,
+        approved_at=ts,
+        approved_by_id=None,
+        is_override=False,
+    )
+    db.add(qualification)
+    db.flush()
+    audit.record(
+        db,
+        action="qualification.approved",
+        entity_type="qualification",
+        entity_id=qualification.id,
+        actor_type="system",
+        summary=f"{person.preferred_name} earned {module.code} stamp via post-session feedback",
+        detail={
+            "person_id": person.id,
+            "module": module.code,
+            "source": "session_feedback",
         },
     )
     return qualification

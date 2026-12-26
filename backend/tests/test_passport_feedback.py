@@ -515,3 +515,127 @@ def test_feedback_supports_cb2_and_opt_in_update_upgrades_priority(
     cb2_stamp = next(s for s in passport["stamps"] if s["code"] == "CB2")
     assert cb2_stamp["feedback_submitted"] is True
     assert cb2_stamp["feedback_keen"] is True
+    assert cb2_stamp["status"] == "approved"
+    assert passport["core_progress"] == {"completed": 1, "total": 4, "percent": 25}
+
+
+def test_session_feedback_auto_awards_stamp_on_passport_and_admin_views(
+    client: TestClient, auth, pathway
+) -> None:
+    """Completing end-of-class QR feedback awards the module stamp immediately."""
+    reg = _register(client, name="Sharon", phone="9459 3355", nric_last4="355A")
+    person_id = reg["person"]["id"]
+    p_headers = {"Authorization": f"Bearer {reg['passport_token']}"}
+
+    # Before feedback: 0 stamps, CB1 is up next, tier is Registered
+    before = client.get("/api/passport/me", headers=p_headers).json()
+    assert before["core_progress"] == {"completed": 0, "total": 4, "percent": 0}
+    assert before["tier"]["tier_label"] == "Registered"
+    assert before["tier"]["core_completed"] == []
+    assert before["tier"]["next_module"] == "CB1"
+
+    # Submit CB1 feedback
+    res = client.post(
+        "/api/passport/feedback",
+        headers=p_headers,
+        json={
+            "module_code": "CB1",
+            "session_enjoyment": "good",
+            "brewing_confidence": "confident",
+            "improvement_priority": "more_hands_on",
+            "wants_more_kopi": "yes",
+            "wants_to_volunteer": "maybe",
+        },
+    )
+    assert res.status_code == 200, res.text
+
+    # Passport immediately shows CB1 Stamped & Approved, 25% progress, CB2 Up Next
+    after = client.get("/api/passport/me", headers=p_headers).json()
+    assert after["core_progress"] == {"completed": 1, "total": 4, "percent": 25}
+    assert after["tier"]["core_completed"] == ["CB1"]
+    assert after["tier"]["tier_label"] == "In training (1 of 4)"
+    assert after["tier"]["next_module"] == "CB2"
+    stamps = {s["code"]: s for s in after["stamps"]}
+    assert stamps["CB1"]["status"] == "approved"
+    assert stamps["CB1"]["approved_at"] is not None
+    assert stamps["CB2"]["status"] == "next"
+
+    # Admin People & Pipeline immediately reflect CB1 verified (not pending approval)
+    person_admin = client.get(f"/api/people/{person_id}", headers=auth).json()
+    assert person_admin["tier"]["core_completed"] == ["CB1"]
+    assert person_admin["tier"]["pending_approval"] == []
+    assert person_admin["tier"]["tier_label"] == "In training (1 of 4)"
+
+    pipeline = client.get("/api/people-summary/pipeline", headers=auth).json()
+    assert pipeline["by_module"]["CB1"] == 1
+    assert client.get("/api/qualifications/pending", headers=auth).json() == []
+
+
+def test_feedback_promotes_existing_pending_qualification_and_ignores_community(
+    client: TestClient, auth, pathway
+) -> None:
+    reg = _register(client, name="Catherine", phone="9752 0028", nric_last4="028B")
+    person_id = reg["person"]["id"]
+    p_headers = {"Authorization": f"Bearer {reg['passport_token']}"}
+
+    # Create pending_approval via attendance first
+    start = datetime(2027, 4, 5, 9, 0, tzinfo=timezone(timedelta(hours=8)))
+    ev = client.post(
+        "/api/events",
+        json={
+            "title": "CB1 Class",
+            "kind": "training",
+            "module_code": "CB1",
+            "venue": "BLCC Culinary Studio",
+            "starts_at": start.isoformat(),
+            "ends_at": (start + timedelta(hours=3)).isoformat(),
+            "capacity": 10,
+        },
+        headers=auth,
+    ).json()
+    client.post(
+        f"/api/events/{ev['id']}/enroll",
+        json={"person_id": person_id},
+        headers=auth,
+    )
+    client.post(
+        f"/api/events/{ev['id']}/attendance",
+        json={"person_id": person_id, "attended": True, "assessment_outcome": "pass"},
+        headers=auth,
+    )
+    assert len(client.get("/api/qualifications/pending", headers=auth).json()) == 1
+
+    # Submitting CB1 feedback promotes pending_approval -> approved cleanly
+    res = client.post(
+        "/api/passport/feedback",
+        headers=p_headers,
+        json={
+            "module_code": "CB1",
+            "session_enjoyment": "loved",
+            "brewing_confidence": "confident",
+            "improvement_priority": "just_right",
+            "wants_more_kopi": "yes",
+            "wants_to_volunteer": "yes",
+        },
+    )
+    assert res.status_code == 200, res.text
+    assert client.get("/api/qualifications/pending", headers=auth).json() == []
+    admin_person = client.get(f"/api/people/{person_id}", headers=auth).json()
+    assert admin_person["tier"]["core_completed"] == ["CB1"]
+
+    # COMMUNITY feedback succeeds without creating any bogus module qualification
+    comm = client.post(
+        "/api/passport/feedback",
+        headers=p_headers,
+        json={
+            "module_code": "COMMUNITY",
+            "session_enjoyment": "loved",
+            "wants_more_kopi": "yes",
+            "wants_to_volunteer": "yes",
+            "keen_to_be_contacted": True,
+        },
+    )
+    assert comm.status_code == 200, comm.text
+    assert client.get(f"/api/people/{person_id}", headers=auth).json()["tier"][
+        "core_completed"
+    ] == ["CB1"]

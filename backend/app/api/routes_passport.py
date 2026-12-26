@@ -35,7 +35,7 @@ from app.services.feedback import (
     next_step_label,
     resolve_next_module,
 )
-from app.services.qualification import evaluate_tier
+from app.services.qualification import award_from_feedback, evaluate_tier
 
 router = APIRouter(prefix="/api/passport", tags=["passport"])
 
@@ -207,6 +207,11 @@ def submit_session_feedback(
             detail=f"You've already submitted your {module_code} feedback.",
         )
 
+    now = utcnow()
+    # End-of-class physical QR feedback certifies class completion and grants
+    # the corresponding module stamp (CB1–CB7) immediately.
+    award_from_feedback(db, person, module_code, awarded_at=now)
+
     tier = evaluate_tier(db, person)
     next_code = resolve_next_module(module_code, tier.next_module)
     clean_comments = (payload.comments or "").strip() or None
@@ -241,7 +246,6 @@ def submit_session_feedback(
     else:
         keen = False
 
-    now = utcnow()
     record = SessionFeedback(
         person_id=person.id,
         event_id=event.id if event is not None else None,
