@@ -19,6 +19,7 @@ from sqlalchemy import (
     String,
     Text,
     UniqueConstraint,
+    false,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -110,6 +111,11 @@ class Person(Base, TimestampMixin):
     utm_medium: Mapped[str | None] = mapped_column(String(120))
     utm_campaign: Mapped[str | None] = mapped_column(String(120))
     utm_content: Mapped[str | None] = mapped_column(String(120))
+
+    # Explicit QA/test classification (excluded from production KPIs & outreach by default).
+    is_test: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default=false(), nullable=False
+    )
 
     notes: Mapped[str | None] = mapped_column(Text)
 

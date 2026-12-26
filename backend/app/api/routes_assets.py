@@ -19,6 +19,7 @@ _GATE_NAMES = {name for name, _ in READINESS_GATES}
 def _asset_out(asset: Asset) -> AssetOut:
     out = AssetOut.model_validate(asset)
     out.gates_met = asset.gates_met
+    out.gates = {attr: bool(getattr(asset, attr)) for attr, _ in READINESS_GATES}
     out.blockers = asset.blockers
     out.is_ready_to_launch = asset.is_ready_to_launch
     return out

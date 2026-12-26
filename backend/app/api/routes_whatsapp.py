@@ -12,12 +12,22 @@ from __future__ import annotations
 import json
 from typing import Any
 
-from fastapi import APIRouter, HTTPException, Request, Response, status
-from sqlalchemy import select
+from fastapi import APIRouter, HTTPException, Query, Request, Response, status
+from sqlalchemy import desc, func, select
+from sqlalchemy.orm import selectinload
 
 from app.config import get_settings
 from app.deps import CurrentStaff, DbSession
-from app.models import OutboundMessage, Person, utcnow
+from app.models import (
+    ContactLog,
+    EventAcknowledgment,
+    InboundMessage,
+    OutboundMessage,
+    Person,
+    ScheduledEvent,
+    utcnow,
+)
+from app.services.feedback import format_member_code, mask_phone
 from app.whatsapp import openwa_webhook, twilio_webhook, waha_webhook, webhook_handler
 from app.whatsapp.oracle_client import OracleWhatsAppClient
 from app.whatsapp.provider import waha_from_settings
@@ -41,6 +51,14 @@ def _twiml() -> Response:
 @router.get("/admin/status")
 def get_whatsapp_admin_status(user: CurrentStaff) -> dict[str, Any]:
     """Fetch live status of the WhatsApp session from the Oracle Cloud bridge."""
+    provider = get_settings().whatsapp_provider
+    if provider != "oracle":
+        return {
+            "ok": True,
+            "provider": provider,
+            "connected": provider == "fake",
+            "state": "connected" if provider == "fake" else "unconfigured",
+        }
     client = OracleWhatsAppClient()
     return client.get_status()
 
@@ -48,6 +66,8 @@ def get_whatsapp_admin_status(user: CurrentStaff) -> dict[str, Any]:
 @router.post("/admin/connect")
 def connect_whatsapp_admin(user: CurrentStaff) -> dict[str, Any]:
     """Start the WhatsApp session or request a fresh pairing QR code."""
+    if get_settings().whatsapp_provider != "oracle":
+        raise HTTPException(status_code=409, detail="The active provider does not use Oracle pairing")
     client = OracleWhatsAppClient()
     return client.connect()
 
@@ -55,8 +75,136 @@ def connect_whatsapp_admin(user: CurrentStaff) -> dict[str, Any]:
 @router.post("/admin/disconnect")
 def disconnect_whatsapp_admin(user: CurrentStaff) -> dict[str, Any]:
     """Disconnect session and remove profile to link a new WhatsApp account."""
+    if get_settings().whatsapp_provider != "oracle":
+        raise HTTPException(status_code=409, detail="The active provider does not use Oracle pairing")
     client = OracleWhatsAppClient()
     return client.disconnect()
+
+
+@router.get("/admin/messages")
+def get_communications_activity(
+    db: DbSession,
+    _user: CurrentStaff,
+    limit: int = Query(default=50, ge=1, le=200),
+) -> dict[str, Any]:
+    """Authoritative delivery status, RSVP responses, and manual contact logs."""
+    status_counts = dict(
+        db.execute(
+            select(OutboundMessage.status, func.count(OutboundMessage.id)).group_by(
+                OutboundMessage.status
+            )
+        ).all()
+    )
+    outbound_rows = list(
+        db.scalars(
+            select(OutboundMessage)
+            .options(selectinload(OutboundMessage.person))
+            .order_by(desc(OutboundMessage.created_at), desc(OutboundMessage.id))
+            .limit(limit)
+        )
+    )
+    event_ids = {m.event_id for m in outbound_rows if m.event_id is not None}
+    ack_rows = list(
+        db.scalars(
+            select(EventAcknowledgment)
+            .order_by(desc(EventAcknowledgment.responded_at))
+            .limit(limit)
+        )
+    )
+    event_ids.update(a.event_id for a in ack_rows)
+    event_titles = (
+        {
+            ev.id: ev.title
+            for ev in db.scalars(
+                select(ScheduledEvent).where(ScheduledEvent.id.in_(event_ids))
+            )
+        }
+        if event_ids
+        else {}
+    )
+
+    person_ids = {a.person_id for a in ack_rows}
+    people_map = (
+        {
+            p.id: p
+            for p in db.scalars(select(Person).where(Person.id.in_(person_ids)))
+        }
+        if person_ids
+        else {}
+    )
+
+    recent_contacts = list(
+        db.scalars(
+            select(ContactLog)
+            .options(
+                selectinload(ContactLog.person),
+                selectinload(ContactLog.staff_user),
+            )
+            .order_by(desc(ContactLog.contacted_at), desc(ContactLog.id))
+            .limit(limit)
+        )
+    )
+
+    inbound_count = db.scalar(select(func.count(InboundMessage.id))) or 0
+
+    return {
+        "counts": {
+            "queued": status_counts.get("queued", 0),
+            "sent": status_counts.get("sent", 0),
+            "delivered": status_counts.get("delivered", 0),
+            "read": status_counts.get("read", 0),
+            "failed": status_counts.get("failed", 0),
+            "inbound": inbound_count,
+        },
+        "outbound": [
+            {
+                "id": m.id,
+                "person_id": m.person_id,
+                "member_code": format_member_code(m.person_id),
+                "person_name": m.person.preferred_name if m.person else "Unknown",
+                "phone_masked": mask_phone(m.person.phone_e164) if m.person else "",
+                "event_id": m.event_id,
+                "event_title": event_titles.get(m.event_id) if m.event_id else None,
+                "kind": m.kind,
+                "status": m.status,
+                "attempts": m.attempts,
+                "error": m.error,
+                "sent_at": m.sent_at.isoformat() if m.sent_at else None,
+                "created_at": m.created_at.isoformat(),
+            }
+            for m in outbound_rows
+        ],
+        "rsvps": [
+            {
+                "id": a.id,
+                "person_id": a.person_id,
+                "member_code": format_member_code(a.person_id),
+                "person_name": people_map[a.person_id].preferred_name
+                if a.person_id in people_map
+                else f"Person #{a.person_id}",
+                "event_id": a.event_id,
+                "event_title": event_titles.get(a.event_id),
+                "response": a.response,
+                "responded_at": a.responded_at.isoformat(),
+            }
+            for a in ack_rows
+        ],
+        "manual_contacts": [
+            {
+                "id": c.id,
+                "person_id": c.person_id,
+                "member_code": format_member_code(c.person_id),
+                "person_name": c.person.preferred_name if c.person else "Unknown",
+                "staff_name": c.staff_user.full_name if c.staff_user else None,
+                "channel": c.channel,
+                "purpose": c.purpose,
+                "outcome": c.outcome,
+                "notes": c.notes,
+                "contacted_at": c.contacted_at.isoformat(),
+            }
+            for c in recent_contacts
+        ],
+    }
 
 
 # ---------------------------------------------------------------------------

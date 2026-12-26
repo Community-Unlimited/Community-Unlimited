@@ -12,7 +12,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import selectinload
 
 from app.deps import CurrentStaff, DbSession
-from app.models import Person, SessionFeedback
+from app.models import Person, ScheduledEvent, SessionFeedback
 from app.schemas import (
     CB1AnalyticsOut,
     FeedbackModuleCountOut,
@@ -51,17 +51,32 @@ def list_feedback_queue(
     ),
     keen_only: bool | None = Query(default=None),
     volunteer_interest: str | None = Query(default=None),
+    include_test: bool = Query(default=False),
     search: str | None = Query(default=None),
 ) -> FeedbackQueueResponse:
-    rows = list(
+    all_rows = list(
         db.scalars(
             select(SessionFeedback).options(
                 selectinload(SessionFeedback.person).selectinload(Person.consents)
             )
         )
     )
+    test_rows_count = sum(1 for r in all_rows if r.person.is_test)
+    rows = all_rows if include_test else [r for r in all_rows if not r.person.is_test]
 
-    # Compute overall summary across all feedback rows (or module-scoped rows)
+    event_ids = {r.event_id for r in rows if r.event_id is not None}
+    event_titles = (
+        {
+            ev.id: ev.title
+            for ev in db.scalars(
+                select(ScheduledEvent).where(ScheduledEvent.id.in_(event_ids))
+            )
+        }
+        if event_ids
+        else {}
+    )
+
+    # Compute overall summary across scoped feedback rows
     by_module: dict[str, dict[str, int]] = {}
     for row in rows:
         bucket = by_module.setdefault(row.module_code, {"total": 0, "keen": 0})
@@ -71,6 +86,7 @@ def list_feedback_queue(
 
     summary = FeedbackQueueSummaryOut(
         total_responses=len(rows),
+        test_responses_excluded=0 if include_test else test_rows_count,
         keen_count=sum(1 for r in rows if r.keen_to_be_contacted),
         not_keen_count=sum(1 for r in rows if not r.keen_to_be_contacted),
         cb2_opt_in_count=sum(1 for r in rows if r.contact_opt_in_cb2 is True),
@@ -140,6 +156,7 @@ def list_feedback_queue(
                 whatsapp_consent=_has_whatsapp_consent(person),
                 tier=TierOut(**tier.as_dict),  # type: ignore[arg-type]
                 event_id=row.event_id,
+                event_title=event_titles.get(row.event_id) if row.event_id else None,
                 trainer_id=row.trainer_id,
                 session_date=row.session_date,
                 module_code=row.module_code,
@@ -157,6 +174,7 @@ def list_feedback_queue(
                 decision_source_other=row.decision_source_other,
                 comments=row.comments,
                 submitted_at=row.submitted_at,
+                is_test=person.is_test,
                 priority_group="keen" if row.keen_to_be_contacted else "not_keen",
                 priority_rank=idx,
             )
@@ -166,6 +184,10 @@ def list_feedback_queue(
 
 
 @router.get("/analytics", response_model=CB1AnalyticsOut)
-def get_cb1_analytics(db: DbSession, _user: CurrentStaff) -> CB1AnalyticsOut:
+def get_cb1_analytics(
+    db: DbSession,
+    _user: CurrentStaff,
+    include_test: bool = Query(default=False),
+) -> CB1AnalyticsOut:
     """Section 07: aggregate CB1 cohort & campaign channel intelligence."""
-    return build_cb1_analytics(db)
+    return build_cb1_analytics(db, include_test=include_test)

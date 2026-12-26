@@ -33,9 +33,74 @@ npm run dev
 Sign in with `admin@communityunlimited.sg` / `cuos-admin` (from `seed.py`;
 change both before this leaves your machine).
 
-Tests: `cd backend && ./.venv/Scripts/python.exe -m pytest -q` — 146 tests.
+Run backend tests from `backend` with `./.venv/Scripts/python.exe -m pytest -q`.
 
 Drop `--demo` to seed reference data without the six fake people.
+
+---
+
+## Administrator workspace and rollback
+
+The React administrator workspace uses the existing FastAPI API, staff sign-in,
+and SQLAlchemy database. The mobile tabs, tablet menu, and desktop sidebar open
+the same pages and API-backed records. Classic uses the same session and data.
+
+| Route | Workspace |
+|---|---|
+| `/kopinity` | Command Centre and Launch Control findings |
+| `/kopinity/tasks` | Shared Action Queue |
+| `/kopinity/members`, `/kopinity/members/:personId` | Directory and Member 360 |
+| `/kopinity/signups`, `/kopinity/people` | Registration and qualification views within Members |
+| `/kopinity/events`, `/kopinity/events/:eventId` | Academy schedule, rosters, and capacity planner |
+| `/kopinity/feedback`, `/kopinity/whatsapp` | Feedback analytics, follow-up, and communications |
+| `/kopinity/deployment`, `/kopinity/reports` | Asset readiness and report downloads |
+| `/kopinity/admin/users`, `/kopinity/admin/audit`, `/kopinity/admin/settings` | Staff directory, audit history, and programme configuration |
+
+Public registration, Passport, and session feedback still use their existing
+routes. The confirmed QR-feedback workflow awards Passport stamps automatically.
+Staff-recorded attendance continues to create pending qualifications for review.
+
+Feedback & Analytics exports the current response filters in Excel or CSV.
+Reports offers a programme-wide feedback download in both formats. Both exclude
+QA records by default.
+
+### Switch interfaces
+
+- Select **Switch to Classic UI** in the administrator account menu.
+  Select **New UI** in the Classic header or mobile menu to switch back. The preference is stored in the
+  browser. The `ui=classic` and `ui=redesign` URL parameters also set the
+  preference.
+- To force Classic on a deployment, build the frontend with
+  `VITE_CUOS_FORCE_CLASSIC=true`. With Docker, pass
+  `--build-arg VITE_CUOS_FORCE_CLASSIC=true`. The flag overrides browser
+  preferences and URL parameters. Remove it or set it to `false` on the next
+  build to re-enable interface switching.
+- Keep migration `a9e4c712b8f0` applied for either interface on this code
+  version. Switching interfaces keeps shared task history, manual contact
+  history, and QA flags in the database.
+
+### Revert the schema
+
+Migration `a9e4c712b8f0` adds action tasks, contact logs, and the member QA flag.
+For a full code and schema rollback, first stop writes and back up the database
+using [backup_db.py](backend/scripts/backup_db.py) or a database snapshot. Run
+`alembic downgrade f3a81d4c90e2` from the redesign release and return the service
+to the prior code version. The downgrade removes the two new tables and QA
+flags. It retains existing member, qualification, enrolment, and feedback
+records. The upgrade and downgrade are covered by a file-backed SQLite test.
+
+### Programme rules and permissions
+
+- The existing capacity rule waitlists members when a session fills. Staff can
+  review and promote a waitlisted member after a seat opens.
+- Critical and high Launch Control findings can be tracked as tasks. Closing a
+  task leaves the finding visible while its underlying condition persists.
+- WhatsApp review uses the selected session roster and existing messaging
+  consent. An uncertain send stays in the outbox for review with its deduplication
+  key intact.
+- The administration screens display configurations and roles from the existing
+  backend. Editing programme rules, provisioning accounts, and enabling Fitness
+  depend on the approved configuration and permission model.
 
 ---
 

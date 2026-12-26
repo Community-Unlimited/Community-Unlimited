@@ -342,6 +342,7 @@ class PersonOut(ORMModel):
     utm_medium: str | None = None
     utm_campaign: str | None = None
     utm_content: str | None = None
+    is_test: bool = False
     notes: str | None = None
     created_at: datetime
 
@@ -639,6 +640,7 @@ class FeedbackQueueItemOut(BaseModel):
     whatsapp_consent: bool
     tier: TierOut
     event_id: int | None = None
+    event_title: str | None = None
     trainer_id: int | None = None
     session_date: datetime | None = None
     module_code: str
@@ -656,6 +658,7 @@ class FeedbackQueueItemOut(BaseModel):
     decision_source_other: str | None = None
     comments: str | None = None
     submitted_at: datetime
+    is_test: bool = False
     priority_group: Literal["keen", "not_keen"]
     priority_rank: int
 
@@ -667,6 +670,7 @@ class FeedbackModuleCountOut(BaseModel):
 
 class FeedbackQueueSummaryOut(BaseModel):
     total_responses: int
+    test_responses_excluded: int = 0
     keen_count: int
     not_keen_count: int
     cb2_opt_in_count: int = 0
@@ -814,6 +818,63 @@ class EnrollmentOut(ORMModel):
     attended_at: datetime | None
     assessment_outcome: str | None
     preferred_name: str | None = None
+    member_code: str | None = None
+    phone_e164: str | None = None
+    rsvp_response: str | None = None
+    whatsapp_consent: bool = False
+    has_health_conditions: bool = False
+    requires_pmd: bool = False
+
+
+class EnrollmentStatusUpdate(BaseModel):
+    status: Literal["registered", "cancelled", "waitlisted"]
+    notes: str | None = Field(default=None, max_length=500)
+
+
+class BulkEnrollRequest(BaseModel):
+    person_ids: list[int] = Field(min_length=1, max_length=100)
+    source: Literal["self", "assisted", "admin", "whatsapp"] = "admin"
+
+
+class BulkEnrollItemResult(BaseModel):
+    person_id: int
+    status: Literal["enrolled", "waitlisted", "already_enrolled", "error"]
+    detail: str
+    enrollment_id: int | None = None
+
+
+class BulkEnrollResult(BaseModel):
+    event_id: int
+    enrolled: int
+    waitlisted: int
+    already_enrolled: int
+    failed: int
+    results: list[BulkEnrollItemResult]
+
+
+class InvitePreviewRecipient(BaseModel):
+    person_id: int
+    member_code: str
+    preferred_name: str
+    phone_masked: str
+    eligible: bool
+    reason: str | None = None
+    whatsapp_consent: bool
+    is_test: bool = False
+
+
+class InvitePreviewOut(BaseModel):
+    event_id: int
+    event_title: str
+    starts_at: datetime
+    venue: str
+    whatsapp_provider: str
+    bridge_connected: bool
+    bridge_state: str
+    eligible_count: int
+    excluded_count: int
+    message_preview: str
+    recipients: list[InvitePreviewRecipient]
 
 
 class ApproveQualificationRequest(BaseModel):
@@ -835,10 +896,16 @@ class AssetOut(ORMModel):
     block_address: str | None
     zone: str | None
     precinct: str | None
+    venue_owner: str | None = None
+    partner_operator: str | None = None
+    cu_coordinator: str | None = None
+    target_crew_size: int = 17
     status: str
     planned_launch_date: date | None
     actual_launch_date: date | None
+    notes: str | None = None
     gates_met: int = 0
+    gates: dict[str, bool] = Field(default_factory=dict)
     blockers: list[str] = Field(default_factory=list)
     is_ready_to_launch: bool = False
 
@@ -892,3 +959,268 @@ class SimulateReplyRequest(BaseModel):
 class InviteRequest(BaseModel):
     person_ids: list[int] | None = None
     send_now: bool = True
+    roster_only: bool = False
+
+
+# --------------------------------------------------------------------------
+# member 360, contact logs, action queue, search & administration
+# --------------------------------------------------------------------------
+
+
+class PersonUpdateRequest(BaseModel):
+    preferred_name: str | None = Field(default=None, min_length=1, max_length=120)
+    full_name: str | None = Field(default=None, max_length=200)
+    email: str | None = Field(default=None, max_length=255)
+    preferred_language: str | None = Field(default=None, max_length=32)
+    home_zone: str | None = Field(default=None, max_length=120)
+    home_precinct: str | None = Field(default=None, max_length=120)
+    status: Literal["registered", "active", "paused", "withdrawn"] | None = None
+    notes: str | None = Field(default=None, max_length=4000)
+    is_test: bool | None = None
+
+
+class ContactLogCreate(BaseModel):
+    channel: Literal["whatsapp", "phone", "in_person", "email", "other"] = "whatsapp"
+    purpose: Literal[
+        "cb2_followup",
+        "session_invite",
+        "rsvp_check",
+        "qualification",
+        "community_outreach",
+        "general",
+    ] = "general"
+    outcome: Literal[
+        "reached",
+        "confirmed",
+        "no_answer",
+        "voicemail",
+        "declined",
+        "opted_out",
+        "callback_requested",
+        "message_sent",
+    ] = "reached"
+    notes: str | None = Field(default=None, max_length=1500)
+    task_id: int | None = None
+    event_id: int | None = None
+
+
+class ContactLogOut(ORMModel):
+    id: int
+    person_id: int
+    task_id: int | None = None
+    event_id: int | None = None
+    staff_user_id: int | None = None
+    staff_name: str | None = None
+    channel: str
+    purpose: str
+    outcome: str
+    notes: str | None = None
+    contacted_at: datetime
+
+
+class MemberQualificationDetailOut(BaseModel):
+    module_code: str
+    module_name: str
+    sequence: int
+    kind: str
+    required_for_deployment: bool
+    status: Literal["approved", "pending_approval", "revoked", "not_started"]
+    achieved_at: datetime | None = None
+    approved_at: datetime | None = None
+    approved_by_name: str | None = None
+    is_override: bool = False
+    override_reason: str | None = None
+    external_evidence_ref: str | None = None
+
+
+class MemberEnrollmentDetailOut(BaseModel):
+    enrollment_id: int
+    event_id: int
+    title: str
+    kind: str
+    module_code: str | None = None
+    venue: str
+    starts_at: datetime
+    ends_at: datetime
+    status: str
+    rsvp_response: str | None = None
+    attended_at: datetime | None = None
+    assessment_outcome: str | None = None
+
+
+class MemberOutboundMessageOut(BaseModel):
+    id: int
+    kind: str
+    status: str
+    event_id: int | None = None
+    event_title: str | None = None
+    sent_at: datetime | None = None
+    created_at: datetime
+    error: str | None = None
+
+
+class AuditEventOut(ORMModel):
+    id: int
+    actor_type: str
+    actor_id: int | None = None
+    actor_label: str | None = None
+    action: str
+    entity_type: str
+    entity_id: int | None = None
+    summary: str | None = None
+    detail: dict[str, Any] | None = None
+    created_at: datetime
+
+
+class ActionTaskCreate(BaseModel):
+    workspace: str = Field(default="kopinity", max_length=32)
+    task_type: Literal[
+        "feedback_followup",
+        "qualification_approval",
+        "attendance_reconciliation",
+        "session_rsvp",
+        "readiness_blocker",
+        "channel_health",
+        "general",
+    ] = "general"
+    source_type: str | None = Field(default=None, max_length=64)
+    source_id: str | None = Field(default=None, max_length=64)
+    title: str = Field(min_length=2, max_length=240)
+    description: str | None = Field(default=None, max_length=2000)
+    priority: Literal["critical", "high", "normal", "low"] = "normal"
+    owner_id: int | None = None
+    person_id: int | None = None
+    event_id: int | None = None
+    due_at: datetime | None = None
+
+    @field_validator("due_at")
+    @classmethod
+    def _due_aware(cls, v: datetime | None) -> datetime | None:
+        if v is not None and v.tzinfo is None:
+            raise ValueError("due_at must include a timezone offset")
+        return v
+
+
+class ActionTaskUpdate(BaseModel):
+    status: Literal[
+        "open", "assigned", "in_progress", "waiting", "resolved", "cancelled"
+    ] | None = None
+    priority: Literal["critical", "high", "normal", "low"] | None = None
+    owner_id: int | None = None
+    unassign: bool = False
+    due_at: datetime | None = None
+    clear_due_at: bool = False
+    resolution_note: str | None = Field(default=None, max_length=1500)
+    description: str | None = Field(default=None, max_length=2000)
+    expected_version: int | None = None
+
+    @field_validator("due_at")
+    @classmethod
+    def _due_aware(cls, v: datetime | None) -> datetime | None:
+        if v is not None and v.tzinfo is None:
+            raise ValueError("due_at must include a timezone offset")
+        return v
+
+
+class ActionTaskOut(ORMModel):
+    id: int
+    workspace: str
+    task_type: str
+    source_type: str | None = None
+    source_id: str | None = None
+    title: str
+    description: str | None = None
+    priority: str
+    status: str
+    owner_id: int | None = None
+    owner_name: str | None = None
+    person_id: int | None = None
+    person_name: str | None = None
+    member_code: str | None = None
+    whatsapp_consent: bool | None = None
+    event_id: int | None = None
+    event_title: str | None = None
+    due_at: datetime | None = None
+    resolution_note: str | None = None
+    last_action_by_name: str | None = None
+    last_action_at: datetime | None = None
+    latest_contact_outcome: str | None = None
+    latest_contact_at: datetime | None = None
+    version: int
+    created_at: datetime
+    updated_at: datetime
+    already_existed: bool = False
+
+
+class ActionTaskBulkRequest(BaseModel):
+    task_ids: list[int] = Field(min_length=1, max_length=100)
+    action: Literal["assign_me", "unassign", "assign", "resolve"]
+    owner_id: int | None = None
+    resolution_note: str | None = Field(default=None, max_length=1500)
+
+
+class ActionTaskBulkItemResult(BaseModel):
+    task_id: int
+    ok: bool
+    detail: str
+
+
+class ActionTaskBulkResult(BaseModel):
+    succeeded: int
+    failed: int
+    results: list[ActionTaskBulkItemResult]
+
+
+class Member360Out(BaseModel):
+    person: PersonDetailOut
+    member_code: str
+    whatsapp_consent: bool
+    qualifications: list[MemberQualificationDetailOut]
+    enrollments: list[MemberEnrollmentDetailOut]
+    feedback_entries: list[SessionFeedbackOut]
+    contact_logs: list[ContactLogOut]
+    outbound_messages: list[MemberOutboundMessageOut]
+    tasks: list[ActionTaskOut]
+    audit_events: list[AuditEventOut]
+
+
+class GlobalSearchHit(BaseModel):
+    kind: Literal["member", "task", "event", "asset"]
+    id: int
+    title: str
+    subtitle: str
+    badge: str | None = None
+    path: str
+
+
+class GlobalSearchOut(BaseModel):
+    query: str
+    hits: list[GlobalSearchHit]
+
+
+class StaffUserOut(ORMModel):
+    id: int
+    email: str
+    full_name: str
+    role: str
+    active: bool
+    created_at: datetime
+
+
+class ProgrammeConfigOut(BaseModel):
+    workspace: str
+    training_window_start: date
+    training_window_end: date
+    training_venue: str
+    max_class_size: int
+    modules_required_for_deployment: int
+    target_deployable_people: int
+    target_asset_count: int
+    cny_target_date: date
+    full_rollout_target: date
+    public_holidays: list[date]
+    whatsapp_provider: str
+    staff_roles: list[str]
+    current_user_role: str
+    current_user_email: str
+    current_user_name: str

@@ -97,6 +97,7 @@ def test_admin_api_endpoints(client: TestClient, auth: dict, monkeypatch):
     from app.config import get_settings
 
     settings = get_settings()
+    monkeypatch.setattr(settings, "whatsapp_provider", "oracle")
     monkeypatch.setattr(settings, "oracle_whatsapp_user_id", "user_123", raising=False)
     monkeypatch.setattr(settings, "oracle_whatsapp_token", "tok_123", raising=False)
 

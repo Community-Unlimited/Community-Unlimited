@@ -108,7 +108,10 @@ def _effective_qualification_rows(db: Session, module_ids: set[int]):
         return []
     now = utcnow()
     return db.execute(
-        select(Qualification.person_id, Qualification.module_id).where(
+        select(Qualification.person_id, Qualification.module_id)
+        .join(Person, Qualification.person_id == Person.id)
+        .where(
+            Person.is_test.is_(False),
             Qualification.status == "approved",
             Qualification.module_id.in_(module_ids),
             or_(Qualification.expires_at.is_(None), Qualification.expires_at > now),
@@ -153,7 +156,9 @@ def check_training_capacity(db: Session) -> Finding:
         db.scalar(
             select(func.count(Enrollment.id))
             .join(ScheduledEvent, Enrollment.event_id == ScheduledEvent.id)
+            .join(Person, Enrollment.person_id == Person.id)
             .where(
+                Person.is_test.is_(False),
                 ScheduledEvent.kind == "training",
                 Enrollment.status.in_(SEAT_HOLDING_STATUSES),
             )
@@ -241,7 +246,9 @@ def check_leader_coverage(db: Session) -> Finding:
 
 def check_deployable_progress(db: Session) -> Finding:
     deployable = len(deployable_person_ids(db))
-    registered = db.scalar(select(func.count(Person.id))) or 0
+    registered = (
+        db.scalar(select(func.count(Person.id)).where(Person.is_test.is_(False))) or 0
+    )
     pct = round(deployable / TARGET_DEPLOYABLE_PEOPLE * 100, 1) if TARGET_DEPLOYABLE_PEOPLE else 0.0
     metrics = {
         "deployable": deployable,

@@ -18,6 +18,7 @@ from fastapi.responses import FileResponse
 from app import __version__
 from app.api import (
     routes_academy,
+    routes_admin,
     routes_assets,
     routes_auth,
     routes_dev,
@@ -26,6 +27,7 @@ from app.api import (
     routes_passport,
     routes_people,
     routes_public,
+    routes_tasks,
     routes_whatsapp,
 )
 from app.config import get_settings
@@ -81,6 +83,8 @@ def create_app() -> FastAPI:
     app.include_router(routes_academy.router)
     app.include_router(routes_assets.router)
     app.include_router(routes_launch.router)
+    app.include_router(routes_tasks.router)
+    app.include_router(routes_admin.router)
     app.include_router(routes_whatsapp.router)
 
     # Only mounted while the fake provider is active.

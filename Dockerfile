@@ -15,6 +15,7 @@ COPY frontend/package.json frontend/package-lock.json ./
 RUN npm ci
 
 COPY frontend/ ./
+ARG VITE_CUOS_FORCE_CLASSIC=false
 # No VITE_API_BASE_URL: unset means the client calls relative /api, which is
 # exactly right when the API serves this bundle.
 RUN npm run build

@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
 from app.models import OutboundMessage, Person, ScheduledEvent, utcnow
@@ -193,6 +193,7 @@ def queue_event_cancelled(
     *,
     cancel_text: str,
     dedupe_suffix: str,
+    keep_event: bool = False,
 ) -> OutboundMessage | None:
     """Queue a cancellation notice for an event being deleted.
 
@@ -209,7 +210,7 @@ def queue_event_cancelled(
     wa_id = to_wa_id(person.phone_e164)
     message = OutboundMessage(
         person_id=person.id,
-        event_id=None,
+        event_id=event_id if keep_event else None,
         kind="event_cancelled",
         dedupe_key=key,
         status="queued",
@@ -220,22 +221,59 @@ def queue_event_cancelled(
     return message
 
 
-def flush(db: Session, limit: int = 100) -> dict[str, int]:
-    """Send queued messages. Safe to call repeatedly."""
-    provider = get_provider()
-    queued = list(
-        db.scalars(
-            select(OutboundMessage)
-            .where(OutboundMessage.status == "queued")
-            .order_by(OutboundMessage.id)
-            .limit(limit)
-        )
-    )
+def flush(
+    db: Session,
+    limit: int = 100,
+    *,
+    invite_event_id: int | None = None,
+    invite_person_ids: list[int] | None = None,
+) -> dict[str, int]:
+    """Claim queued messages before calling the provider.
 
-    sent = failed = 0
-    for message in queued:
-        result = provider.send(message.payload)
-        message.attempts += 1
+    A process failure after the claim leaves the outcome unknown. A retry
+    never automatically resends those messages or uses a new dedupe key.
+    """
+    provider = get_provider()
+    query = select(OutboundMessage.id).where(OutboundMessage.status == "queued")
+    if invite_event_id is not None:
+        query = query.where(
+            OutboundMessage.event_id == invite_event_id,
+            OutboundMessage.kind == "event_invite",
+        )
+    if invite_person_ids is not None:
+        query = query.where(OutboundMessage.person_id.in_(invite_person_ids))
+    queued = list(db.scalars(query.order_by(OutboundMessage.id).limit(limit)))
+
+    sent = failed = skipped = unknown = 0
+    for message_id in queued:
+        claim = db.execute(
+            update(OutboundMessage)
+            .where(OutboundMessage.id == message_id, OutboundMessage.status == "queued")
+            .values(status="sending", attempts=OutboundMessage.attempts + 1)
+            .returning(OutboundMessage.id)
+        ).scalar_one_or_none()
+        db.commit()
+        if claim is None:
+            continue
+        message = db.get(OutboundMessage, claim, populate_existing=True)
+        if message is None:
+            continue
+        person = message.person
+        if person.is_test or not any(
+            consent.consent_type == "whatsapp_messaging" and consent.granted
+            for consent in person.consents
+        ):
+            message.cancel()
+            db.commit()
+            skipped += 1
+            continue
+        try:
+            result = provider.send(message.payload)
+        except (TimeoutError, ConnectionError):
+            message.error = "Provider outcome unavailable. Review this message before trying again."
+            db.commit()
+            unknown += 1
+            continue
         if result.ok:
             message.status = "sent"
             message.sent_at = utcnow()
@@ -247,5 +285,11 @@ def flush(db: Session, limit: int = 100) -> dict[str, int]:
             message.error = result.error
             failed += 1
 
-    db.commit()
-    return {"sent": sent, "failed": failed, "considered": len(queued)}
+        db.commit()
+    return {
+        "sent": sent,
+        "failed": failed,
+        "skipped": skipped,
+        "unknown": unknown,
+        "considered": len(queued),
+    }

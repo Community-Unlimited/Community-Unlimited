@@ -63,6 +63,7 @@ export interface Person {
   utm_medium?: string | null;
   utm_campaign?: string | null;
   utm_content?: string | null;
+  is_test?: boolean;
   notes?: string | null;
   created_at: string;
   interests: string[];
@@ -76,6 +77,7 @@ export interface SessionFeedbackEntry {
   id: number;
   person_id: number;
   event_id: number | null;
+  event_title?: string | null;
   trainer_id?: number | null;
   session_date?: string | null;
   module_code: string;
@@ -217,6 +219,7 @@ export interface FeedbackQueueItem {
   whatsapp_consent: boolean;
   tier: Tier;
   event_id: number | null;
+  event_title?: string | null;
   trainer_id?: number | null;
   session_date?: string | null;
   module_code: string;
@@ -234,12 +237,14 @@ export interface FeedbackQueueItem {
   decision_source_other?: string | null;
   comments: string | null;
   submitted_at: string;
+  is_test?: boolean;
   priority_group: "keen" | "not_keen";
   priority_rank: number;
 }
 
 export interface FeedbackQueueSummary {
   total_responses: number;
+  test_responses_excluded?: number;
   keen_count: number;
   not_keen_count: number;
   cb2_opt_in_count?: number;
@@ -337,6 +342,12 @@ export interface Enrollment {
   attended_at: string | null;
   assessment_outcome: string | null;
   preferred_name: string | null;
+  member_code?: string | null;
+  phone_e164?: string | null;
+  rsvp_response?: "yes" | "no" | "maybe" | null;
+  whatsapp_consent?: boolean;
+  has_health_conditions?: boolean;
+  requires_pmd?: boolean;
 }
 
 export interface Module {
@@ -386,10 +397,16 @@ export interface Asset {
   block_address: string | null;
   zone: string | null;
   precinct: string | null;
+  venue_owner?: string | null;
+  partner_operator?: string | null;
+  cu_coordinator?: string | null;
+  target_crew_size?: number;
   status: string;
   planned_launch_date: string | null;
   actual_launch_date: string | null;
+  notes?: string | null;
   gates_met: number;
+  gates?: Record<string, boolean>;
   blockers: string[];
   is_ready_to_launch: boolean;
 }
@@ -425,4 +442,262 @@ export interface WhatsAppAdminStatus {
   qrDataUrl?: string | null;
   error?: string | null;
   sessionGeneration?: string | null;
+}
+
+export interface StaffMe {
+  id: number;
+  email: string;
+  full_name: string;
+  role: string;
+}
+
+export interface StaffUser {
+  id: number;
+  email: string;
+  full_name: string;
+  role: string;
+  active: boolean;
+  created_at: string;
+}
+
+export interface AuditEventItem {
+  id: number;
+  actor_type: string;
+  actor_id: number | null;
+  actor_label: string | null;
+  action: string;
+  entity_type: string;
+  entity_id: number | null;
+  summary: string | null;
+  detail: Record<string, unknown> | null;
+  created_at: string;
+}
+
+export interface ContactLog {
+  id: number;
+  person_id: number;
+  task_id: number | null;
+  event_id: number | null;
+  staff_user_id: number | null;
+  staff_name: string | null;
+  channel: "whatsapp" | "phone" | "in_person" | "email" | "other";
+  purpose: string;
+  outcome: string;
+  notes: string | null;
+  contacted_at: string;
+}
+
+export interface ActionTask {
+  id: number;
+  workspace: string;
+  task_type: string;
+  source_type: string | null;
+  source_id: string | null;
+  title: string;
+  description: string | null;
+  priority: "critical" | "high" | "normal" | "low";
+  status: "open" | "assigned" | "in_progress" | "waiting" | "resolved" | "cancelled";
+  owner_id: number | null;
+  owner_name: string | null;
+  person_id: number | null;
+  person_name: string | null;
+  member_code: string | null;
+  whatsapp_consent: boolean | null;
+  event_id: number | null;
+  event_title: string | null;
+  due_at: string | null;
+  resolution_note: string | null;
+  last_action_by_name: string | null;
+  last_action_at: string | null;
+  latest_contact_outcome: string | null;
+  latest_contact_at: string | null;
+  version: number;
+  created_at: string;
+  updated_at: string;
+  already_existed?: boolean;
+}
+
+export interface ActionTaskBulkResult {
+  succeeded: number;
+  failed: number;
+  results: { task_id: number; ok: boolean; detail: string }[];
+}
+
+export interface MemberQualificationDetail {
+  module_code: string;
+  module_name: string;
+  sequence: number;
+  kind: string;
+  required_for_deployment: boolean;
+  status: "approved" | "pending_approval" | "revoked" | "not_started";
+  achieved_at: string | null;
+  approved_at: string | null;
+  approved_by_name: string | null;
+  is_override: boolean;
+  override_reason: string | null;
+  external_evidence_ref: string | null;
+}
+
+export interface MemberEnrollmentDetail {
+  enrollment_id: number;
+  event_id: number;
+  title: string;
+  kind: string;
+  module_code: string | null;
+  venue: string;
+  starts_at: string;
+  ends_at: string;
+  status: string;
+  rsvp_response: "yes" | "no" | "maybe" | null;
+  attended_at: string | null;
+  assessment_outcome: string | null;
+}
+
+export interface MemberOutboundMessage {
+  id: number;
+  kind: string;
+  status: string;
+  event_id: number | null;
+  event_title: string | null;
+  sent_at: string | null;
+  created_at: string;
+  error: string | null;
+}
+
+export interface Member360 {
+  person: Person;
+  member_code: string;
+  whatsapp_consent: boolean;
+  qualifications: MemberQualificationDetail[];
+  enrollments: MemberEnrollmentDetail[];
+  feedback_entries: SessionFeedbackEntry[];
+  contact_logs: ContactLog[];
+  outbound_messages: MemberOutboundMessage[];
+  tasks: ActionTask[];
+  audit_events: AuditEventItem[];
+}
+
+export interface InvitePreviewRecipient {
+  person_id: number;
+  member_code: string;
+  preferred_name: string;
+  phone_masked: string;
+  eligible: boolean;
+  reason: string | null;
+  whatsapp_consent: boolean;
+  is_test: boolean;
+}
+
+export interface InvitePreview {
+  event_id: number;
+  event_title: string;
+  starts_at: string;
+  venue: string;
+  whatsapp_provider: string;
+  bridge_connected: boolean;
+  bridge_state: string;
+  eligible_count: number;
+  excluded_count: number;
+  message_preview: string;
+  recipients: InvitePreviewRecipient[];
+}
+
+export interface BulkEnrollResult {
+  event_id: number;
+  enrolled: number;
+  waitlisted: number;
+  already_enrolled: number;
+  failed: number;
+  results: {
+    person_id: number;
+    status: "enrolled" | "waitlisted" | "already_enrolled" | "error";
+    detail: string;
+    enrollment_id: number | null;
+  }[];
+}
+
+export interface CommunicationsActivity {
+  counts: {
+    queued: number;
+    sent: number;
+    delivered: number;
+    read: number;
+    failed: number;
+    inbound: number;
+  };
+  outbound: {
+    id: number;
+    person_id: number;
+    member_code: string;
+    person_name: string;
+    phone_masked: string;
+    event_id: number | null;
+    event_title: string | null;
+    kind: string;
+    status: string;
+    attempts: number;
+    error: string | null;
+    sent_at: string | null;
+    created_at: string;
+  }[];
+  rsvps: {
+    id: number;
+    person_id: number;
+    member_code: string;
+    person_name: string;
+    event_id: number;
+    event_title: string | null;
+    response: "yes" | "no" | "maybe";
+    responded_at: string;
+  }[];
+  manual_contacts: {
+    id: number;
+    person_id: number;
+    member_code: string;
+    person_name: string;
+    staff_name: string | null;
+    channel: string;
+    purpose: string;
+    outcome: string;
+    notes: string | null;
+    contacted_at: string;
+  }[];
+}
+
+export interface GlobalSearchHit {
+  kind: "member" | "task" | "event" | "asset";
+  id: number;
+  title: string;
+  subtitle: string;
+  badge: string | null;
+  path: string;
+}
+
+export interface GlobalSearchResponse {
+  query: string;
+  hits: GlobalSearchHit[];
+}
+
+export interface ProgrammeConfig {
+  workspace: string;
+  training_window_start: string;
+  training_window_end: string;
+  training_venue: string;
+  max_class_size: number;
+  modules_required_for_deployment: number;
+  target_deployable_people: number;
+  target_asset_count: number;
+  cny_target_date: string;
+  full_rollout_target: string;
+  public_holidays: string[];
+  whatsapp_provider: string;
+  staff_roles: string[];
+  current_user_role: string;
+  current_user_email: string;
+  current_user_name: string;
+}
+
+export interface AssetGateDefinition {
+  gate: string;
+  blocker_label: string;
 }

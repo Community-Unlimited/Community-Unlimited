@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { Suspense, lazy, useState } from "react";
 import {
   BrowserRouter,
   Link,
@@ -25,6 +25,9 @@ import Register from "./pages/Register";
 import SessionFeedback from "./pages/SessionFeedback";
 import Signups from "./pages/Signups";
 import WhatsAppAdmin from "./pages/WhatsAppAdmin";
+import { forceClassicUi, useUiMode } from "./redesign/uiMode";
+
+const RedesignApp = lazy(() => import("./redesign/RedesignApp"));
 
 const queryClient = new QueryClient({
   defaultOptions: { queries: { retry: false, refetchOnWindowFocus: false } },
@@ -95,9 +98,11 @@ function KopinityBrand({ section }: { section: string }) {
 function Shell({
   children,
   onSignOut,
+  onSwitchToRedesign,
 }: {
   children: React.ReactNode;
   onSignOut: () => void;
+  onSwitchToRedesign: () => void;
 }) {
   const { pathname } = useLocation();
   const [menuOpen, setMenuOpen] = useState(false);
@@ -248,12 +253,23 @@ function Shell({
             {!inFitness && (
               <Link
                 to="/register"
+                aria-label="Add Member"
                 className={`tap-target items-center gap-1 whitespace-nowrap rounded-full bg-[#1aa39a] px-3 py-2 text-xs font-bold text-white shadow-xs transition hover:bg-[#178f87] sm:px-3.5 sm:text-sm ${
                   inKopinity ? "inline-flex" : "hidden sm:inline-flex"
                 }`}
               >
-                + Add Member
+                + Add<span className="hidden sm:inline">Member</span>
               </Link>
+            )}
+
+            {!forceClassicUi && (
+              <button
+                type="button"
+                onClick={onSwitchToRedesign}
+                className={`tap-target items-center whitespace-nowrap rounded-full border border-cu-teal-edge/40 bg-white/10 px-3 py-1.5 text-xs font-semibold text-cu-teal-edge transition hover:bg-white/20 hover:text-white ${inKopinity ? "hidden lg:inline-flex" : "inline-flex"}`}
+              >
+                New UI
+              </button>
             )}
 
             <button
@@ -294,6 +310,15 @@ function Shell({
               {KOPINITY_NAV.map((item) => navLink(item, true))}
             </nav>
             <div className="mt-4 flex flex-col gap-2 border-t border-white/10 pt-4">
+              {!forceClassicUi && (
+                <button
+                  type="button"
+                  onClick={onSwitchToRedesign}
+                  className="tap-target flex items-center justify-center rounded-xl border border-white/20 bg-white/5 py-2.5 text-sm font-semibold text-cu-teal-edge hover:bg-white/10 hover:text-white"
+                >
+                  New UI
+                </button>
+              )}
               <Link
                 to="/passport"
                 onClick={() => setMenuOpen(false)}
@@ -332,15 +357,20 @@ function Shell({
 
 function AppRoutes() {
   const navigate = useNavigate();
+  const location = useLocation();
   const [signedIn, setSignedIn] = useState<boolean>(() => Boolean(getToken()));
+  const [uiMode, setUiMode] = useUiMode();
 
   function handleSignedIn() {
     setSignedIn(true);
-    navigate("/", { replace: true });
+    if (location.pathname === "/" && uiMode === "redesign") {
+      navigate({ ...location, pathname: "/kopinity" }, { replace: true });
+    }
   }
 
   function signOut() {
     setToken(null);
+    queryClient.clear();
     setSignedIn(false);
     navigate("/", { replace: true });
   }
@@ -392,24 +422,49 @@ function AppRoutes() {
         path="*"
         element={
           signedIn ? (
-            <Shell onSignOut={signOut}>
-              <Routes>
-                <Route path="/" element={<EventHub />} />
-                <Route path="/kopinity" element={<CommandCentre />} />
-                <Route path="/kopinity/signups" element={<Signups />} />
-                <Route path="/kopinity/people" element={<People />} />
-                <Route path="/kopinity/events" element={<Events />} />
-                <Route path="/kopinity/feedback" element={<FeedbackQueue />} />
-                <Route path="/kopinity/whatsapp" element={<WhatsAppAdmin />} />
-                <Route path="/fitness" element={<FitnessEvent />} />
-                {/* Legacy route redirects into Kopinity administration */}
-                <Route path="/signups" element={<Navigate to="/kopinity/signups" replace />} />
-                <Route path="/people" element={<Navigate to="/kopinity/people" replace />} />
-                <Route path="/events" element={<Navigate to="/kopinity/events" replace />} />
-                <Route path="/whatsapp" element={<Navigate to="/kopinity/whatsapp" replace />} />
-                <Route path="*" element={<Navigate to="/" replace />} />
-              </Routes>
-            </Shell>
+            uiMode === "redesign" ? (
+              <Suspense
+                fallback={
+                  <div className="grid min-h-dvh place-items-center bg-ops-page text-sm text-ops-muted">
+                    Loading CU-OS workspace…
+                  </div>
+                }
+              >
+                <RedesignApp onSignOut={signOut} onUseClassic={() => setUiMode("classic")} />
+              </Suspense>
+            ) : (
+              <Shell
+                onSignOut={signOut}
+                onSwitchToRedesign={() => setUiMode("redesign")}
+              >
+                <Routes>
+                  <Route path="/" element={<EventHub />} />
+                  <Route path="/kopinity" element={<CommandCentre />} />
+                  <Route path="/kopinity/signups" element={<Signups />} />
+                  <Route path="/kopinity/people" element={<People />} />
+                  <Route path="/kopinity/events" element={<Events />} />
+                  <Route path="/kopinity/feedback" element={<FeedbackQueue />} />
+                  <Route path="/kopinity/whatsapp" element={<WhatsAppAdmin />} />
+                  <Route path="/fitness" element={<FitnessEvent />} />
+                  {/* Legacy & redesign route compatibility inside Classic UI */}
+                  <Route path="/kopinity/tasks" element={<FeedbackQueue />} />
+                  <Route path="/kopinity/members" element={new URLSearchParams(location.search).get("view") === "registrations" ? <Signups /> : <People />} />
+                  <Route path="/kopinity/members/:personId" element={<People />} />
+                  <Route path="/kopinity/events/:eventId" element={<Events />} />
+                  <Route path="/kopinity/communications" element={<WhatsAppAdmin />} />
+                  <Route path="/kopinity/deployment" element={<CommandCentre />} />
+                  <Route path="/kopinity/reports" element={<CommandCentre />} />
+                  <Route path="/kopinity/more" element={<CommandCentre />} />
+                  <Route path="/kopinity/admin/*" element={<CommandCentre />} />
+                  <Route path="/kopinity/settings" element={<CommandCentre />} />
+                  <Route path="/signups" element={<Navigate to={{ ...location, pathname: "/kopinity/signups" }} replace />} />
+                  <Route path="/people" element={<Navigate to={{ ...location, pathname: "/kopinity/people" }} replace />} />
+                  <Route path="/events" element={<Navigate to={{ ...location, pathname: "/kopinity/events" }} replace />} />
+                  <Route path="/whatsapp" element={<Navigate to={{ ...location, pathname: "/kopinity/whatsapp" }} replace />} />
+                  <Route path="*" element={<Navigate to="/" replace />} />
+                </Routes>
+              </Shell>
+            )
           ) : (
             <Login onSignedIn={handleSignedIn} />
           )

@@ -337,21 +337,32 @@ def build_passport(db: Session, person: Person) -> PassportOut:
     )
 
 
-def build_cb1_analytics(db: Session) -> CB1AnalyticsOut:
+def build_cb1_analytics(db: Session, *, include_test: bool = False) -> CB1AnalyticsOut:
     """Section 07: aggregate CB1 cohort & channel intelligence.
 
     Reports interest separately from actual outcomes, keeps self-reported first
     awareness, decision source, and observed UTM tags strictly separate, and
     never divides by zero.
     """
-    people = list(db.scalars(select(Person)))
-    cb1_feedback = list(
-        db.scalars(
+    people_stmt = select(Person)
+    if not include_test:
+        people_stmt = people_stmt.where(Person.is_test.is_(False))
+    people = list(db.scalars(people_stmt))
+    included_person_ids = {p.id for p in people}
+
+    cb1_feedback = [
+        row
+        for row in db.scalars(
             select(SessionFeedback).where(SessionFeedback.module_code == "CB1")
         )
-    )
-    enrollments = list(db.scalars(select(Enrollment)))
-    deployable_ids = deployable_person_ids(db)
+        if row.person_id in included_person_ids
+    ]
+    enrollments = [
+        enr
+        for enr in db.scalars(select(Enrollment))
+        if enr.person_id in included_person_ids
+    ]
+    deployable_ids = deployable_person_ids(db) & included_person_ids
 
     cb1_attendee_ids: set[int] = set()
     cb2_enrolled_ids: set[int] = set()

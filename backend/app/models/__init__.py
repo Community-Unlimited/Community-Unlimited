@@ -32,6 +32,17 @@ from app.models.messaging import (
     InboundMessage,
     OutboundMessage,
 )
+from app.models.operations import (
+    ACTIVE_TASK_STATUSES,
+    CONTACT_CHANNELS,
+    CONTACT_OUTCOMES,
+    CONTACT_PURPOSES,
+    TASK_PRIORITIES,
+    TASK_STATUSES,
+    TASK_TYPES,
+    ActionTask,
+    ContactLog,
+)
 from app.models.pathway import Module, Pathway, Qualification
 from app.models.person import Availability, Consent, Person, PersonInterest
 from app.models.roster import (
@@ -46,11 +57,15 @@ from app.models.staff import STAFF_ROLES, StaffUser
 
 __all__ = [
     "ACK_PAYLOADS",
+    "ACTIVE_TASK_STATUSES",
     "ASSET_STATUSES",
     "ASSIGNMENT_STATUSES",
     "BREWING_CONFIDENCE_CHOICES",
     "CAFE_CLOSE",
     "CAFE_OPEN",
+    "CONTACT_CHANNELS",
+    "CONTACT_OUTCOMES",
+    "CONTACT_PURPOSES",
     "DECISION_SOURCE_CHOICES",
     "ENROLLMENT_STATUSES",
     "EVENT_STATUSES",
@@ -64,11 +79,16 @@ __all__ = [
     "SESSION_ENJOYMENT_CHOICES",
     "SHIFT_ROLES",
     "STAFF_ROLES",
+    "TASK_PRIORITIES",
+    "TASK_STATUSES",
+    "TASK_TYPES",
+    "ActionTask",
     "Asset",
     "AuditEvent",
     "Availability",
     "Base",
     "Consent",
+    "ContactLog",
     "DeploymentAssignment",
     "Enrollment",
     "EventAcknowledgment",

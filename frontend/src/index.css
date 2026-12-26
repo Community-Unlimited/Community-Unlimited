@@ -80,6 +80,23 @@
 
   --radius-cu: 0.75rem;
   --radius-cu-lg: 1rem;
+
+  /* --- administrator redesign semantic tokens (WCAG AA verified) -------- */
+  --color-ops-brand: #073b3a;      /* >12:1 on white; sidebar & top chrome */
+  --color-ops-brand-deep: #042827; /* active/recessed controls in dark chrome */
+  --color-ops-accent: #087b77;     /* AA text contrast on the page and panel surfaces */
+  --color-ops-accent-soft: #e2f4f1;
+  --color-ops-page: #f3f6f6;       /* calm light workspace field */
+  --color-ops-panel: #ffffff;      /* cards, tables, sheets */
+  --color-ops-ink: #172d30;        /* >13:1 on white */
+  --color-ops-muted: #52666b;      /* 6.0:1 on white */
+  --color-ops-line: #dce4e5;       /* crisp dividers & input borders */
+  --color-ops-success: #16734b;
+  --color-ops-success-bg: #ddf3e8;
+  --color-ops-warn: #895100;
+  --color-ops-warn-bg: #fff1dc;
+  --color-ops-danger: #b42318;
+  --color-ops-danger-bg: #fce9e7;
 }
 
 /* Tailwind emits utilities on demand, so a class the app never happens to use
@@ -151,4 +168,13 @@ body {
 @utility tap-target {
   min-height: 44px;
   min-width: 44px;
+}
+
+#ops-main,
+dialog.ops-sheet {
+  overflow-wrap: anywhere;
+}
+
+body:has(dialog.ops-sheet[open]) {
+  overflow: hidden;
 }

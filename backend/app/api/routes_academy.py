@@ -5,8 +5,9 @@ from __future__ import annotations
 from datetime import datetime
 
 from fastapi import APIRouter, HTTPException, Query, status
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, select, update
 
+from app.config import get_settings
 from app.deps import CurrentStaff, DbSession
 from app.models import (
     Enrollment,
@@ -23,21 +24,51 @@ from app.models.academy import SEAT_HOLDING_STATUSES
 from app.schemas import (
     ApproveQualificationRequest,
     AttendanceMark,
+    BulkEnrollItemResult,
+    BulkEnrollRequest,
+    BulkEnrollResult,
     EnrollmentOut,
+    EnrollmentStatusUpdate,
     EnrollRequest,
     EventCreate,
     EventDeleteOut,
     EventOut,
     EventUpdate,
+    InvitePreviewOut,
+    InvitePreviewRecipient,
     InviteRequest,
 )
 from app.services import audit, qualification as qual_service
 from app.services.calendar import SG_PUBLIC_HOLIDAYS, SGT
+from app.services.feedback import format_member_code, mask_phone
 from app.whatsapp import outbox
+from app.whatsapp.oracle_client import OracleWhatsAppClient
 
 router = APIRouter(prefix="/api", tags=["academy"])
 
 _SENT_MESSAGE_STATUSES = ("sent", "delivered", "read")
+_INVITE_EXCLUDED_STATUSES = ("cancelled", "no_show", "waitlisted")
+
+
+def _lock_event(db: DbSession, event_id: int) -> ScheduledEvent:
+    """Serialize changes that can affect seats, invites or session status."""
+    if db.get_bind().dialect.name == "sqlite":
+        # SQLite has no row-level SELECT FOR UPDATE. Acquire its write lock
+        # before reading the roster so concurrent requests see committed seats.
+        db.execute(
+            update(ScheduledEvent)
+            .where(ScheduledEvent.id == event_id)
+            .values(id=ScheduledEvent.id, updated_at=ScheduledEvent.updated_at)
+        )
+    event = db.get(ScheduledEvent, event_id, with_for_update=True)
+    if event is None:
+        raise HTTPException(status_code=404, detail="event not found")
+    return event
+
+
+def _require_active_event(event: ScheduledEvent) -> None:
+    if event.status == "cancelled":
+        raise HTTPException(status_code=409, detail="event is cancelled")
 
 
 def _has_whatsapp_consent(person: Person) -> bool:
@@ -71,9 +102,14 @@ def _event_out(db: DbSession, event: ScheduledEvent) -> EventOut:
             .group_by(EventAcknowledgment.response)
         ).all()
     )
-    invited = db.scalar(
-        select(func.count(Enrollment.id)).where(Enrollment.event_id == event.id)
-    ) or 0
+    invited_people = select(OutboundMessage.person_id).where(
+        OutboundMessage.event_id == event.id,
+        OutboundMessage.kind == "event_invite",
+        OutboundMessage.status.in_(_SENT_MESSAGE_STATUSES),
+    )
+    replies = select(EventAcknowledgment.person_id).where(
+        EventAcknowledgment.event_id == event.id
+    )
     invites_sent = (
         db.scalar(
             select(func.count(func.distinct(OutboundMessage.person_id))).where(
@@ -84,16 +120,20 @@ def _event_out(db: DbSession, event: ScheduledEvent) -> EventOut:
         )
         or 0
     )
-    replied = sum(acks.values())
+    awaiting_reply = db.scalar(
+        select(func.count()).select_from(
+            invited_people.where(OutboundMessage.person_id.not_in(replies)).distinct().subquery()
+        )
+    ) or 0
 
     out = EventOut.model_validate(event)
     out.module_code = event.module.code if event.module else None
     out.seats_taken = event.seats_taken
-    out.seats_available = event.seats_available
+    out.seats_available = 0 if event.status == "cancelled" else event.seats_available
     out.acknowledged_yes = acks.get("yes", 0)
     out.acknowledged_no = acks.get("no", 0)
     out.acknowledged_maybe = acks.get("maybe", 0)
-    out.awaiting_reply = max(0, invited - replied)
+    out.awaiting_reply = awaiting_reply
     out.invites_sent_count = invites_sent
     return out
 
@@ -145,6 +185,14 @@ def list_events(
     if upcoming_only:
         stmt = stmt.where(ScheduledEvent.starts_at >= utcnow())
     return [_event_out(db, e) for e in db.scalars(stmt.limit(limit))]
+
+
+@router.get("/events/{event_id}", response_model=EventOut)
+def get_event(event_id: int, db: DbSession, _user: CurrentStaff) -> EventOut:
+    event = db.get(ScheduledEvent, event_id)
+    if event is None:
+        raise HTTPException(status_code=404, detail="event not found")
+    return _event_out(db, event)
 
 
 @router.post("/events", response_model=EventOut, status_code=status.HTTP_201_CREATED)
@@ -201,14 +249,13 @@ def create_event(payload: EventCreate, db: DbSession, user: CurrentStaff) -> Eve
 def update_event(
     event_id: int, payload: EventUpdate, db: DbSession, user: CurrentStaff
 ) -> EventOut:
-    event = db.get(ScheduledEvent, event_id)
-    if event is None:
-        raise HTTPException(status_code=404, detail="event not found")
+    event = _lock_event(db, event_id)
 
     old_title = event.title
     old_venue = event.venue
     old_starts_at = event.starts_at
     old_ends_at = event.ends_at
+    old_status = event.status
 
     updates = payload.model_dump(exclude_unset=True)
     notify_users = bool(updates.pop("notify_users", True))
@@ -255,7 +302,11 @@ def update_event(
     )
 
     renotified_people = 0
-    if details_changed:
+    if event.status == "cancelled" and old_status != "cancelled":
+        renotified_people = _queue_cancellation_notices(
+            db, event, notify=notify_users, keep_event=True
+        )
+    elif details_changed and event.status != "cancelled":
         # Refresh any unsent queued invites silently so they carry the latest info.
         queued_invites = list(
             db.scalars(
@@ -270,7 +321,7 @@ def update_event(
             person = queued.person
             queued.cancel()
             db.flush()
-            if _has_whatsapp_consent(person):
+            if not person.is_test and _has_whatsapp_consent(person):
                 outbox.queue_event_invite(db, event, person)
 
         if notify_users:
@@ -284,7 +335,7 @@ def update_event(
                 )
                 batch = utcnow().strftime("%Y%m%d%H%M%S%f")
                 for person in invited_people:
-                    if not _has_whatsapp_consent(person):
+                    if person.is_test or not _has_whatsapp_consent(person):
                         continue
                     change_text = outbox.build_event_change_text(
                         preferred_name=person.preferred_name,
@@ -338,31 +389,23 @@ def update_event(
     return out
 
 
-@router.delete("/events/{event_id}", response_model=EventDeleteOut)
-def delete_event(
-    event_id: int, db: DbSession, user: CurrentStaff
-) -> EventDeleteOut:
-    event = db.get(ScheduledEvent, event_id)
-    if event is None:
-        raise HTTPException(status_code=404, detail="event not found")
-
-    invited_people = _previously_invited_people(db, event.id)
-    queued_messages = list(
-        db.scalars(
-            select(OutboundMessage).where(
-                OutboundMessage.event_id == event.id,
-                OutboundMessage.status == "queued",
-            )
+def _queue_cancellation_notices(
+    db: DbSession, event: ScheduledEvent, *, notify: bool, keep_event: bool
+) -> int:
+    queued_messages = db.scalars(
+        select(OutboundMessage).where(
+            OutboundMessage.event_id == event.id,
+            OutboundMessage.status == "queued",
         )
     )
     for queued in queued_messages:
         queued.cancel()
 
     notified_people = 0
-    if invited_people:
+    if notify:
         batch = utcnow().strftime("%Y%m%d%H%M%S%f")
-        for person in invited_people:
-            if not _has_whatsapp_consent(person):
+        for person in _previously_invited_people(db, event.id):
+            if person.is_test or not _has_whatsapp_consent(person):
                 continue
             cancel_text = outbox.build_event_cancelled_text(
                 preferred_name=person.preferred_name,
@@ -375,11 +418,22 @@ def delete_event(
                     person,
                     cancel_text=cancel_text,
                     dedupe_suffix=batch,
+                    keep_event=keep_event,
                 )
                 is not None
             ):
                 notified_people += 1
+    return notified_people
 
+
+@router.delete("/events/{event_id}", response_model=EventDeleteOut)
+def delete_event(
+    event_id: int, db: DbSession, user: CurrentStaff
+) -> EventDeleteOut:
+    event = _lock_event(db, event_id)
+    notified_people = _queue_cancellation_notices(
+        db, event, notify=event.status != "cancelled", keep_event=False
+    )
     audit.record(
         db,
         action="event.deleted",
@@ -419,26 +473,186 @@ def list_enrollments(
     event = db.get(ScheduledEvent, event_id)
     if event is None:
         raise HTTPException(status_code=404, detail="event not found")
+    acks = {
+        a.person_id: a.response
+        for a in db.scalars(
+            select(EventAcknowledgment).where(EventAcknowledgment.event_id == event_id)
+        )
+    }
     out: list[EnrollmentOut] = []
     for enrollment in event.enrollments:
+        person = enrollment.person
         item = EnrollmentOut.model_validate(enrollment)
-        item.preferred_name = enrollment.person.preferred_name
+        item.preferred_name = person.preferred_name
+        item.member_code = format_member_code(person.id)
+        item.phone_e164 = person.phone_e164
+        item.rsvp_response = acks.get(person.id)
+        item.whatsapp_consent = _has_whatsapp_consent(person)
+        item.has_health_conditions = person.has_health_conditions
+        item.requires_pmd = person.requires_pmd
         out.append(item)
     return out
+
+
+@router.post("/events/{event_id}/enroll-bulk", response_model=BulkEnrollResult)
+def enroll_bulk(
+    event_id: int, payload: BulkEnrollRequest, db: DbSession, user: CurrentStaff
+) -> BulkEnrollResult:
+    """Permitted bulk enrolment with explicit per-member outcomes."""
+    event = _lock_event(db, event_id)
+    _require_active_event(event)
+
+    results: list[BulkEnrollItemResult] = []
+    enrolled = waitlisted = already = failed = 0
+    current_seats = event.seats_taken
+
+    for pid in dict.fromkeys(payload.person_ids):
+        person = db.get(Person, pid)
+        if person is None:
+            failed += 1
+            results.append(
+                BulkEnrollItemResult(
+                    person_id=pid, status="error", detail="Member not found"
+                )
+            )
+            continue
+
+        existing = db.scalar(
+            select(Enrollment).where(
+                Enrollment.event_id == event_id, Enrollment.person_id == person.id
+            )
+        )
+        if existing is not None:
+            already += 1
+            results.append(
+                BulkEnrollItemResult(
+                    person_id=pid,
+                    status="already_enrolled",
+                    detail=f"Already {existing.status}",
+                    enrollment_id=existing.id,
+                )
+            )
+            continue
+
+        is_waitlisted = current_seats >= event.capacity
+        enr = Enrollment(
+            event_id=event_id,
+            person_id=person.id,
+            status="waitlisted" if is_waitlisted else "registered",
+            source=payload.source,
+        )
+        db.add(enr)
+        db.flush()
+        if is_waitlisted:
+            waitlisted += 1
+            results.append(
+                BulkEnrollItemResult(
+                    person_id=pid,
+                    status="waitlisted",
+                    detail="Session full — placed on waitlist",
+                    enrollment_id=enr.id,
+                )
+            )
+        else:
+            current_seats += 1
+            enrolled += 1
+            results.append(
+                BulkEnrollItemResult(
+                    person_id=pid,
+                    status="enrolled",
+                    detail="Enrolled",
+                    enrollment_id=enr.id,
+                )
+            )
+
+    if event.status in ("open", "full"):
+        event.status = "full" if current_seats >= event.capacity else "open"
+
+    audit.record(
+        db,
+        action="enrollment.bulk",
+        entity_type="scheduled_event",
+        entity_id=event.id,
+        actor=user,
+        summary=f"bulk enrolled {enrolled}, waitlisted {waitlisted} for {event.title!r}",
+    )
+    db.commit()
+    return BulkEnrollResult(
+        event_id=event_id,
+        enrolled=enrolled,
+        waitlisted=waitlisted,
+        already_enrolled=already,
+        failed=failed,
+        results=results,
+    )
+
+
+@router.patch(
+    "/events/{event_id}/enrollments/{enrollment_id}", response_model=EnrollmentOut
+)
+def update_enrollment_status(
+    event_id: int,
+    enrollment_id: int,
+    payload: EnrollmentStatusUpdate,
+    db: DbSession,
+    user: CurrentStaff,
+) -> EnrollmentOut:
+    """Cancel an enrolment or manually promote a waitlisted member after review."""
+    event = _lock_event(db, event_id)
+    _require_active_event(event)
+    enrollment = db.scalar(
+        select(Enrollment).where(
+            Enrollment.id == enrollment_id, Enrollment.event_id == event_id
+        )
+    )
+    if enrollment is None:
+        raise HTTPException(status_code=404, detail="enrollment not found")
+
+    previous = enrollment.status
+    if payload.status == "registered" and previous not in SEAT_HOLDING_STATUSES:
+        if event.seats_taken >= event.capacity:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="No seats available to promote this waitlisted participant.",
+            )
+
+    enrollment.status = payload.status
+    if payload.notes is not None:
+        enrollment.notes = payload.notes.strip() or None
+
+    db.flush()
+    if event.status in ("open", "full"):
+        event.status = "full" if event.seats_taken >= event.capacity else "open"
+
+    audit.record(
+        db,
+        action="enrollment.status_updated",
+        entity_type="enrollment",
+        entity_id=enrollment.id,
+        actor=user,
+        summary=f"{enrollment.person.preferred_name}: {previous} -> {payload.status}",
+    )
+    db.commit()
+    db.refresh(enrollment)
+
+    person = enrollment.person
+    item = EnrollmentOut.model_validate(enrollment)
+    item.preferred_name = person.preferred_name
+    item.member_code = format_member_code(person.id)
+    item.phone_e164 = person.phone_e164
+    item.whatsapp_consent = _has_whatsapp_consent(person)
+    return item
 
 
 @router.post("/events/{event_id}/enroll", response_model=EnrollmentOut)
 def enroll(
     event_id: int, payload: EnrollRequest, db: DbSession, user: CurrentStaff
 ) -> EnrollmentOut:
-    event = db.get(ScheduledEvent, event_id)
-    if event is None:
-        raise HTTPException(status_code=404, detail="event not found")
+    event = _lock_event(db, event_id)
+    _require_active_event(event)
     person = db.get(Person, payload.person_id)
     if person is None:
         raise HTTPException(status_code=404, detail="person not found")
-    if event.status == "cancelled":
-        raise HTTPException(status_code=409, detail="event is cancelled")
 
     existing = db.scalar(
         select(Enrollment).where(
@@ -479,6 +693,8 @@ def mark_attendance(
     Completion starts as ``pending_approval`` - 11.3 requires a human to
     approve before it counts toward deployability.
     """
+    event = _lock_event(db, event_id)
+    _require_active_event(event)
     enrollment = db.scalar(
         select(Enrollment).where(
             Enrollment.event_id == event_id, Enrollment.person_id == payload.person_id
@@ -487,7 +703,8 @@ def mark_attendance(
     if enrollment is None:
         raise HTTPException(status_code=404, detail="enrollment not found")
 
-    event = enrollment.event
+    if enrollment.status in ("cancelled", "waitlisted"):
+        raise HTTPException(status_code=409, detail="enrollment is not active")
     enrollment.marked_by_id = user.id
 
     if not payload.attended:
@@ -500,7 +717,7 @@ def mark_attendance(
         )
         enrollment.assessment_outcome = outcome
 
-        if event.assessment_required and outcome is None:
+        if event.assessment_required and outcome not in ("pass", "fail"):
             raise HTTPException(
                 status_code=422,
                 detail="this session requires an assessment outcome (pass/fail)",
@@ -531,30 +748,136 @@ def mark_attendance(
     return item
 
 
+def _invite_channel_status(provider: str) -> tuple[bool, str]:
+    if provider == "fake":
+        return True, "simulated"
+    if provider == "oracle":
+        try:
+            bridge = OracleWhatsAppClient().get_status()
+            return bool(bridge.get("connected")), str(bridge.get("state") or "disconnected")
+        except Exception:
+            return False, "error"
+    return True, "configured"
+
+
+@router.get("/events/{event_id}/invite-preview", response_model=InvitePreviewOut)
+def preview_invite(
+    event_id: int, db: DbSession, _user: CurrentStaff
+) -> InvitePreviewOut:
+    """Safe pre-send recipient & message review before queuing WhatsApp invites."""
+    event = db.get(ScheduledEvent, event_id)
+    if event is None:
+        raise HTTPException(status_code=404, detail="event not found")
+    provider = get_settings().whatsapp_provider
+    bridge_connected, bridge_state = _invite_channel_status(provider)
+
+    existing_keys = set(
+        db.scalars(
+            select(OutboundMessage.dedupe_key).where(
+                OutboundMessage.event_id == event.id,
+                OutboundMessage.kind == "event_invite",
+                OutboundMessage.status != "cancelled",
+            )
+        )
+    )
+
+    recipients: list[InvitePreviewRecipient] = []
+    eligible_count = 0
+    excluded_count = 0
+    for enr in event.enrollments:
+        p = enr.person
+        consent = _has_whatsapp_consent(p)
+        dkey = f"event_invite:{event.id}:person:{p.id}"
+        reason: str | None = None
+        if event.status == "cancelled":
+            reason = "Excluded: session cancelled"
+        elif enr.status in _INVITE_EXCLUDED_STATUSES:
+            reason = f"Excluded: roster status {enr.status.replace('_', ' ')}"
+        elif p.is_test:
+            reason = "Excluded: QA / test record"
+        elif not consent:
+            reason = "Excluded: no WhatsApp messaging consent"
+        elif dkey in existing_keys:
+            reason = "Already invited (deduplicated)"
+
+        eligible = reason is None
+        if eligible:
+            eligible_count += 1
+        else:
+            excluded_count += 1
+
+        recipients.append(
+            InvitePreviewRecipient(
+                person_id=p.id,
+                member_code=format_member_code(p.id),
+                preferred_name=p.preferred_name,
+                phone_masked=mask_phone(p.phone_e164),
+                eligible=eligible,
+                reason=reason,
+                whatsapp_consent=consent,
+                is_test=p.is_test,
+            )
+        )
+
+    when_sgt = event.starts_at.astimezone(SGT).strftime("%a %d %b %Y, %I:%M %p SGT")
+    preview = (
+        f"Hi {{Name}}, you're invited to {event.title} on {when_sgt} at {event.venue}. "
+        "Please tap Yes, Can't make it, or Maybe to confirm your attendance."
+    )
+    return InvitePreviewOut(
+        event_id=event.id,
+        event_title=event.title,
+        starts_at=event.starts_at,
+        venue=event.venue,
+        whatsapp_provider=provider,
+        bridge_connected=bridge_connected,
+        bridge_state=bridge_state,
+        eligible_count=eligible_count,
+        excluded_count=excluded_count,
+        message_preview=preview,
+        recipients=recipients,
+    )
+
+
 @router.post("/events/{event_id}/invite")
 def invite(
     event_id: int, payload: InviteRequest, db: DbSession, user: CurrentStaff
 ) -> dict[str, object]:
     """Queue WhatsApp invites for an event.
 
-    Only people who granted WhatsApp messaging consent are messaged.
+    Only people who granted WhatsApp messaging consent (and are not flagged
+    as QA/test records) are messaged.
     """
-    event = db.get(ScheduledEvent, event_id)
-    if event is None:
-        raise HTTPException(status_code=404, detail="event not found")
+    if payload.send_now:
+        connected, _ = _invite_channel_status(get_settings().whatsapp_provider)
+        if not connected:
+            raise HTTPException(status_code=409, detail="WhatsApp is disconnected")
+    event = _lock_event(db, event_id)
+    _require_active_event(event)
 
-    if payload.person_ids:
+    if payload.roster_only or payload.person_ids is None:
+        selected = set(payload.person_ids) if payload.person_ids is not None else None
+        people = [
+            enrollment.person
+            for enrollment in event.enrollments
+            if enrollment.status not in _INVITE_EXCLUDED_STATUSES
+            and (selected is None or enrollment.person_id in selected)
+        ]
+    else:
         people = list(
             db.scalars(select(Person).where(Person.id.in_(payload.person_ids)))
         )
-    else:
-        people = [e.person for e in event.enrollments]
 
-    queued = skipped_no_consent = 0
+    queued = skipped_no_consent = skipped_test = 0
+    eligible_ids = []
     for person in people:
+        if person.is_test:
+            skipped_test += 1
+            continue
         if not _has_whatsapp_consent(person):
             skipped_no_consent += 1
             continue
+        eligible_ids.append(person.id)
         if outbox.queue_event_invite(db, event, person) is not None:
             queued += 1
 
@@ -571,10 +894,13 @@ def invite(
     result: dict[str, object] = {
         "queued": queued,
         "skipped_no_consent": skipped_no_consent,
+        "skipped_test": skipped_test,
         "considered": len(people),
     }
     if payload.send_now:
-        result["flush"] = outbox.flush(db)
+        result["flush"] = outbox.flush(
+            db, invite_event_id=event_id, invite_person_ids=eligible_ids
+        )
     return result
 
 
