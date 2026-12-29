@@ -7,7 +7,6 @@ import { Navigate, Route, Routes, useLocation } from "react-router-dom";
 import { AdminShell } from "./components/AdminShell";
 import { ToastProvider } from "./primitives";
 import { AcademyPage } from "./pages/AcademyPage";
-import { ActionQueuePage } from "./pages/ActionQueuePage";
 import { AdminSettingsPage } from "./pages/AdminSettingsPage";
 import { CommandCentrePage } from "./pages/CommandCentrePage";
 import { CommunicationsPage } from "./pages/CommunicationsPage";
@@ -17,6 +16,7 @@ import { FitnessWorkspacePage } from "./pages/FitnessWorkspacePage";
 import { MemberProfilePage } from "./pages/MemberProfilePage";
 import { MembersPage } from "./pages/MembersPage";
 import { MorePage } from "./pages/MorePage";
+import { RanksPage } from "./pages/RanksPage";
 import { ReportsPage } from "./pages/ReportsPage";
 import { WorkspaceHub } from "./pages/WorkspaceHub";
 
@@ -34,7 +34,11 @@ export default function RedesignApp({
         <Routes>
           <Route path="/" element={<WorkspaceHub />} />
           <Route path="/kopinity" element={<CommandCentrePage />} />
-          <Route path="/kopinity/tasks" element={<ActionQueuePage />} />
+          <Route path="/kopinity/ranks" element={<RanksPage />} />
+          <Route
+            path="/kopinity/tasks"
+            element={<Navigate to="/kopinity/ranks" replace />}
+          />
           <Route
             path="/kopinity/members"
             element={<MembersPage defaultView="all" />}

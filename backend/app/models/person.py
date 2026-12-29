@@ -29,6 +29,11 @@ from app.models.base import Base, TimestampMixin, UtcDateTime
 # status column String(10) and it silently truncated "requested".
 STATUS_LEN = 32
 
+# Ordered member rank progression (low -> high). Everyone starts at "green";
+# promotions and rank changes are admin-only and recorded in AuditEvent.
+MEMBER_RANKS = ("none", "green", "white", "gold", "black")
+DEFAULT_MEMBER_RANK = "green"
+
 
 class Person(Base, TimestampMixin):
     __tablename__ = "people"
@@ -115,6 +120,19 @@ class Person(Base, TimestampMixin):
     # Explicit QA/test classification (excluded from production KPIs & outreach by default).
     is_test: Mapped[bool] = mapped_column(
         Boolean, default=False, server_default=false(), nullable=False
+    )
+
+    # Admin-assigned rank: none (Nothing) -> green -> white -> gold -> black.
+    # Everyone starts at green on registration; promotions are admin-only.
+    rank: Mapped[str] = mapped_column(
+        String(STATUS_LEN),
+        default=DEFAULT_MEMBER_RANK,
+        server_default=DEFAULT_MEMBER_RANK,
+        nullable=False,
+    )
+    rank_updated_at: Mapped[datetime | None] = mapped_column(UtcDateTime)
+    rank_updated_by_id: Mapped[int | None] = mapped_column(
+        ForeignKey("staff_users.id", ondelete="SET NULL")
     )
 
     notes: Mapped[str | None] = mapped_column(Text)

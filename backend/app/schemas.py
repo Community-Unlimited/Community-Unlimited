@@ -306,6 +306,9 @@ class ConsentOut(ORMModel):
     method: str | None = None
 
 
+MemberRank = Literal["none", "green", "white", "gold", "black"]
+
+
 class PersonOut(ORMModel):
     id: int
     preferred_name: str
@@ -343,6 +346,9 @@ class PersonOut(ORMModel):
     utm_campaign: str | None = None
     utm_content: str | None = None
     is_test: bool = False
+    rank: MemberRank = "green"
+    rank_updated_at: datetime | None = None
+    rank_updated_by_name: str | None = None
     notes: str | None = None
     created_at: datetime
 
@@ -977,6 +983,30 @@ class PersonUpdateRequest(BaseModel):
     status: Literal["registered", "active", "paused", "withdrawn"] | None = None
     notes: str | None = Field(default=None, max_length=4000)
     is_test: bool | None = None
+
+
+class RankUpdateRequest(BaseModel):
+    rank: MemberRank
+    note: str | None = Field(default=None, max_length=500)
+
+
+class BulkRankUpdateRequest(BaseModel):
+    person_ids: list[int] = Field(min_length=1, max_length=200)
+    rank: MemberRank
+    note: str | None = Field(default=None, max_length=500)
+
+
+class BulkRankUpdateItemResult(BaseModel):
+    person_id: int
+    ok: bool
+    rank: MemberRank | None = None
+    detail: str
+
+
+class BulkRankUpdateResult(BaseModel):
+    succeeded: int
+    failed: int
+    results: list[BulkRankUpdateItemResult]
 
 
 class ContactLogCreate(BaseModel):

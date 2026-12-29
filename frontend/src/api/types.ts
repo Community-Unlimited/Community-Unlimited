@@ -1,5 +1,20 @@
 export type Severity = "red" | "amber" | "green";
 
+export type MemberRank = "none" | "green" | "white" | "gold" | "black";
+
+export interface BulkRankUpdateItemResult {
+  person_id: number;
+  ok: boolean;
+  rank: MemberRank | null;
+  detail: string;
+}
+
+export interface BulkRankUpdateResult {
+  succeeded: number;
+  failed: number;
+  results: BulkRankUpdateItemResult[];
+}
+
 export interface Tier {
   person_id: number;
   core_completed: string[];
@@ -64,6 +79,9 @@ export interface Person {
   utm_campaign?: string | null;
   utm_content?: string | null;
   is_test?: boolean;
+  rank?: MemberRank;
+  rank_updated_at?: string | null;
+  rank_updated_by_name?: string | null;
   notes?: string | null;
   created_at: string;
   interests: string[];
@@ -414,6 +432,7 @@ export interface Asset {
 export interface PipelineSummary {
   registered: number;
   by_module: Record<string, number>;
+  by_rank?: Record<MemberRank, number>;
   deployable: number;
   missing_exactly_one_module: {
     person_id: number;

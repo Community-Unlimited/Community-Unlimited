@@ -8,7 +8,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { get } from "../../api/client";
-import type { ActionTask, GlobalSearchResponse, StaffMe } from "../../api/types";
+import type { GlobalSearchResponse, StaffMe } from "../../api/types";
 import { OpsIcon, type OpsIconName } from "../icons";
 import { Chip, ErrorState, OpsButton, ResponsiveSheet } from "../primitives";
 import { getInitials, opsInputClass } from "../utils";
@@ -19,7 +19,6 @@ interface NavItem {
   label: string;
   icon: OpsIconName;
   match: (pathname: string) => boolean;
-  badgeKey?: "tasks";
 }
 
 const OPERATIONS_NAV: NavItem[] = [
@@ -30,11 +29,11 @@ const OPERATIONS_NAV: NavItem[] = [
     match: (p) => p === "/kopinity",
   },
   {
-    to: "/kopinity/tasks",
-    label: "Action Queue",
-    icon: "tasks",
-    match: (p) => p.startsWith("/kopinity/tasks"),
-    badgeKey: "tasks",
+    to: "/kopinity/ranks",
+    label: "Ranks",
+    icon: "award",
+    match: (p) =>
+      p.startsWith("/kopinity/ranks") || p.startsWith("/kopinity/tasks"),
   },
   {
     to: "/kopinity/members",
@@ -116,12 +115,12 @@ const MOBILE_TABS: {
     match: (p) => p === "/kopinity" || p === "/",
   },
   {
-    key: "tasks",
-    label: "Tasks",
-    to: "/kopinity/tasks",
-    icon: "tasks",
-    match: (p) => p.startsWith("/kopinity/tasks"),
-    showBadge: true,
+    key: "ranks",
+    label: "Ranks",
+    to: "/kopinity/ranks",
+    icon: "award",
+    match: (p) =>
+      p.startsWith("/kopinity/ranks") || p.startsWith("/kopinity/tasks"),
   },
   {
     key: "members",
@@ -189,12 +188,6 @@ export function AdminShell({
     staleTime: 5 * 60_000,
   });
 
-  const openTasksQuery = useQuery({
-    queryKey: ["tasks", "open-count"],
-    queryFn: () => get<ActionTask[]>("/api/tasks?workspace=kopinity"),
-    staleTime: 30_000,
-  });
-
   const searchResults = useQuery({
     queryKey: ["global-search", searchQuery, inFitness ? "fitness" : "kopinity"],
     queryFn: () =>
@@ -218,7 +211,6 @@ export function AdminShell({
     return () => window.removeEventListener("keydown", onKey);
   }, []);
 
-  const openTaskCount = openTasksQuery.data?.length ?? 0;
   const staffInitials = getInitials(meQuery.data?.full_name ?? "AD");
 
   const renderSidebarLinks = (onNavigate?: () => void) => (
@@ -263,11 +255,6 @@ export function AdminShell({
                   >
                     <OpsIcon name={item.icon} className="size-[18px]" />
                     <span className="min-w-0 flex-1 truncate">{item.label}</span>
-                    {item.badgeKey === "tasks" && openTaskCount > 0 && (
-                      <span className="rounded-full bg-ops-danger px-2 py-0.5 text-[11px] font-bold tabular-nums text-white">
-                        {openTaskCount > 99 ? "99+" : openTaskCount}
-                      </span>
-                    )}
                   </Link>
                 );
               })}
@@ -480,7 +467,7 @@ export function AdminShell({
             >
               <OpsIcon name="search" className="size-4 text-ops-muted" />
               <span className="flex-1 truncate">
-                Search members, tasks, sessions…
+                Search members, sessions, assets…
               </span>
               <kbd className="hidden rounded border border-ops-line bg-white px-1.5 py-0.5 text-[11px] font-semibold text-ops-muted lg:inline">
                 Ctrl K
@@ -492,16 +479,11 @@ export function AdminShell({
             {!inFitness && (
               <>
                 <Link
-                  to="/kopinity/tasks"
+                  to="/kopinity/ranks"
                   className="inline-flex min-h-[40px] items-center gap-1.5 rounded-[10px] border border-ops-line bg-ops-panel px-3 py-1.5 text-xs font-semibold text-ops-ink transition hover:border-ops-accent"
                 >
-                  <OpsIcon name="tasks" className="size-4 text-ops-accent" />
-                  <span>Queue</span>
-                  {openTaskCount > 0 && (
-                    <span className="rounded-full bg-ops-danger px-1.5 py-0.5 text-[11px] font-bold tabular-nums text-white">
-                      {openTaskCount}
-                    </span>
-                  )}
+                  <OpsIcon name="award" className="size-4 text-ops-accent" />
+                  <span>Ranks</span>
                 </Link>
                 <OpsButton
                   variant="secondary"
@@ -565,14 +547,6 @@ export function AdminShell({
                 )}
                 <OpsIcon name={tab.icon} className="size-[21px]" />
                 <span>{tab.label}</span>
-                {tab.showBadge && openTaskCount > 0 && (
-                  <span
-                    aria-label={`${openTaskCount} open tasks`}
-                    className="absolute top-0.5 right-[calc(50%-20px)] grid h-[17px] min-w-[17px] place-items-center rounded-full border border-white bg-ops-danger px-1 text-[10px] font-bold tabular-nums text-white"
-                  >
-                    {openTaskCount > 99 ? "99+" : openTaskCount}
-                  </span>
-                )}
               </Link>
             );
           })}
@@ -602,7 +576,7 @@ export function AdminShell({
             <div>
               <p className="text-[15px] font-bold text-ops-ink">Kopinity</p>
               <p className="text-xs text-ops-muted">
-                Community Barista training, queue &amp; rollout
+                Community Barista training, ranks &amp; rollout
               </p>
             </div>
             <Chip tone="green">Active</Chip>

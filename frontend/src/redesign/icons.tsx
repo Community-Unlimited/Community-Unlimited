@@ -6,6 +6,7 @@
 export type OpsIconName =
   | "home"
   | "tasks"
+  | "award"
   | "members"
   | "academy"
   | "more"
@@ -53,6 +54,12 @@ export function OpsIcon({
         <>
           <rect x="4" y="4" width="16" height="16" rx="2" />
           <path d="m8 12 3 3 6-7" />
+        </>
+      )}
+      {name === "award" && (
+        <>
+          <circle cx="12" cy="8.5" r="5.5" />
+          <path d="M8.5 13.5 7 21l5-2.5L17 21l-1.5-7.5" />
         </>
       )}
       {name === "members" && (

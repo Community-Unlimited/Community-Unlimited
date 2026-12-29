@@ -7,7 +7,7 @@
 import { Link } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { get } from "../../api/client";
-import type { ActionTask, LaunchControl } from "../../api/types";
+import type { LaunchControl, PipelineSummary } from "../../api/types";
 import kopinityLogo from "../../assets/kopinity-logo.png";
 import { OpsIcon } from "../icons";
 import { Chip, PageHead, SurfaceCard } from "../primitives";
@@ -17,13 +17,15 @@ export function WorkspaceHub() {
     queryKey: ["launch-control"],
     queryFn: () => get<LaunchControl>("/api/launch-control"),
   });
-  const tasks = useQuery({
-    queryKey: ["tasks", "open-count"],
-    queryFn: () => get<ActionTask[]>("/api/tasks?workspace=kopinity"),
+  const pipeline = useQuery({
+    queryKey: ["pipeline"],
+    queryFn: () => get<PipelineSummary>("/api/people-summary/pipeline"),
   });
 
   const h = launch.data?.headline;
-  const openTasks = tasks.data?.length ?? 0;
+  const byRank = pipeline.data?.by_rank;
+  const promotedCount =
+    (byRank?.white ?? 0) + (byRank?.gold ?? 0) + (byRank?.black ?? 0);
 
   return (
     <div className="grid gap-5">
@@ -56,8 +58,8 @@ export function WorkspaceHub() {
             <div>
               <h2 className="text-xl font-bold text-ops-ink">Kopinity</h2>
               <p className="mt-1 text-sm text-ops-muted">
-                Community Barista training, shared Action Queue, Academy
-                scheduling, WhatsApp outreach, and site readiness.
+                Community Barista training, member ranks, Academy scheduling,
+                WhatsApp outreach, and site readiness.
               </p>
             </div>
 
@@ -81,10 +83,10 @@ export function WorkspaceHub() {
                 </div>
                 <div>
                   <p className="text-[11px] font-medium text-ops-muted">
-                    Open tasks
+                    White+ rank
                   </p>
                   <p className="text-lg font-bold tabular-nums text-ops-ink">
-                    {openTasks}
+                    {promotedCount}
                   </p>
                 </div>
               </div>

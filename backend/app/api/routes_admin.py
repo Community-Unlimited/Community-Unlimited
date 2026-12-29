@@ -11,7 +11,6 @@ from app.config import get_settings
 from app.deps import CurrentStaff, DbSession, require_roles
 from app.models import (
     STAFF_ROLES,
-    ActionTask,
     Asset,
     AuditEvent,
     Person,
@@ -106,10 +105,18 @@ def global_search(
         Person.email.ilike(pattern),
         Person.home_zone.ilike(pattern),
         Person.home_precinct.ilike(pattern),
+        Person.rank.ilike(pattern),
     ]
     if numeric_id is not None:
         conds.append(Person.id == numeric_id)
 
+    rank_labels = {
+        "none": "Nothing",
+        "green": "Green",
+        "white": "White",
+        "gold": "Gold",
+        "black": "Black",
+    }
     for p in db.scalars(person_stmt.where(or_(*conds)).limit(8)):
         hits.append(
             GlobalSearchHit(
@@ -117,37 +124,12 @@ def global_search(
                 id=p.id,
                 title=p.preferred_name,
                 subtitle=f"{format_member_code(p.id)} · {p.home_precinct or p.home_zone or p.status}",
-                badge="Test" if p.is_test else "Member",
+                badge="Test" if p.is_test else f"{rank_labels.get(p.rank, p.rank)} rank",
                 path=f"/kopinity/members/{p.id}",
             )
         )
 
-    # 2. Action Tasks
-    for t in db.scalars(
-        select(ActionTask)
-        .where(
-            ActionTask.workspace == workspace,
-            or_(
-                ActionTask.title.ilike(pattern),
-                ActionTask.description.ilike(pattern),
-                ActionTask.task_type.ilike(pattern),
-            ),
-        )
-        .order_by(desc(ActionTask.updated_at))
-        .limit(6)
-    ):
-        hits.append(
-            GlobalSearchHit(
-                kind="task",
-                id=t.id,
-                title=t.title,
-                subtitle=f"{t.priority.title()} · {t.status.replace('_', ' ')}",
-                badge="Task",
-                path=f"/kopinity/tasks?task={t.id}",
-            )
-        )
-
-    # 3. Scheduled Events / Sessions
+    # 2. Scheduled Events / Sessions
     for ev in db.scalars(
         select(ScheduledEvent)
         .where(

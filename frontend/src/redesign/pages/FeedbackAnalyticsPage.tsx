@@ -9,7 +9,8 @@
  *  2. Responses: searchable, filterable table/cards linking directly to
  *     Member 360° and quick next-session enrolment; shows "Session unknown"
  *     explicitly when unlinked.
- *  3. Follow-up: filtered view of the shared Action Queue (no duplicate state).
+ *  3. Contact opt-ins: preference lists for CB2 class invites and Community
+ *     volunteering (no fake overdue tasks).
  */
 
 import { useMemo, useState } from "react";
@@ -41,9 +42,9 @@ import {
   toSgtDateKey,
   useToast,
 } from "../utils";
-import { ActionQueuePage } from "./ActionQueuePage";
 
-type FeedbackTab = "summary" | "responses" | "followup";
+type FeedbackTab = "summary" | "responses" | "optins";
+type OptInListFilter = "all" | "cb2" | "community";
 
 const ENJOYMENT_LABELS: Record<string, string> = {
   loved: "Loved it",
@@ -73,7 +74,12 @@ export function FeedbackAnalyticsPage() {
 
   const [params, setParams] = useSearchParams();
   const section = params.get("view");
-  const tab: FeedbackTab = section === "responses" || section === "followup" ? section : "summary";
+  const tab: FeedbackTab =
+    section === "responses"
+      ? "responses"
+      : section === "optins" || section === "followup"
+        ? "optins"
+        : "summary";
   const includeTest = params.get("test") === "1";
   const moduleFilter = params.get("module") ?? "";
   const keenFilter = params.get("opt_in") ?? "all";
@@ -82,6 +88,7 @@ export function FeedbackAnalyticsPage() {
   const dateFrom = params.get("from") ?? "";
   const dateTo = params.get("to") ?? "";
   const search = params.get("q") ?? "";
+  const [optInList, setOptInList] = useState<OptInListFilter>("all");
   const [enrolPicks, setEnrolPicks] = useState<Record<number, string>>({});
 
   function updateFilter(key: string, value: string) {
@@ -200,7 +207,7 @@ export function FeedbackAnalyticsPage() {
             ? `${genuineCount + testCount} total · ${genuineCount} genuine · ${testCount} QA${
                 excludedTest > 0 ? " excluded" : ""
               }`
-            : "Post-session feedback, campaign insights, and follow-up queue."
+            : "Post-session feedback, campaign insights, and contact opt-in lists."
         }
         action={<FeedbackDownloads items={filteredItems} />}
       />
@@ -217,7 +224,11 @@ export function FeedbackAnalyticsPage() {
               label: "Responses",
               count: filteredItems.length,
             },
-            { value: "followup", label: "Follow-up queue" },
+            {
+              value: "optins",
+              label: "Contact opt-ins",
+              count: summary?.keen_count ?? 0,
+            },
           ]}
         />
 
@@ -252,7 +263,7 @@ export function FeedbackAnalyticsPage() {
               detail={`${summary?.cb2_opt_in_count ?? 0} CB2 · ${
                 summary?.community_opt_in_count ?? 0
               } community`}
-              onClick={() => setTab("followup")}
+              onClick={() => setTab("optins")}
             />
             <MetricTile
               label="Volunteer interest"
@@ -580,10 +591,143 @@ export function FeedbackAnalyticsPage() {
         </div>
       )}
 
-      {/* TAB 3: FOLLOW-UP QUEUE (Shared Action Queue — single source of truth) */}
-      {tab === "followup" && (
-        <ActionQueuePage lockedTaskType="feedback_followup" embedded />
-      )}
+      {/* TAB 3: CONTACT OPT-IN PREFERENCE LISTS (CB2 & Volunteering) */}
+      {tab === "optins" && (() => {
+        const optedInItems = (queueQuery.data?.items ?? []).filter((item) => {
+          if (!item.keen_to_be_contacted) return false;
+          if (optInList === "cb2") return item.contact_opt_in_cb2 === true;
+          if (optInList === "community")
+            return item.contact_opt_in_community === true;
+          return true;
+        });
+        const allKeen = (queueQuery.data?.items ?? []).filter(
+          (i) => i.keen_to_be_contacted,
+        );
+        const cb2Count = allKeen.filter((i) => i.contact_opt_in_cb2 === true).length;
+        const commCount = allKeen.filter(
+          (i) => i.contact_opt_in_community === true,
+        ).length;
+
+        return (
+          <div className="grid gap-3.5">
+            <SurfaceCard className="grid gap-2 py-3">
+              <p className="text-xs text-ops-muted">
+                Saved participant preferences from post-session feedback — use
+                these lists when opening CB2 classes or recruiting community
+                volunteers.
+              </p>
+              <FilterChipBar
+                ariaLabel="Filter contact opt-in list"
+                value={optInList}
+                onChange={setOptInList}
+                options={[
+                  { value: "all", label: "All opt-ins", count: allKeen.length },
+                  { value: "cb2", label: "CB2 priority list", count: cb2Count },
+                  {
+                    value: "community",
+                    label: "Community volunteering",
+                    count: commCount,
+                  },
+                ]}
+              />
+            </SurfaceCard>
+
+            {optedInItems.length === 0 ? (
+              <EmptyState title="No participants in this opt-in list" />
+            ) : (
+              <div className="grid gap-2.5">
+                {optedInItems.map((item) => {
+                  const openCb2 = (eventsQuery.data ?? []).filter(
+                    (ev) =>
+                      ev.status !== "cancelled" &&
+                      (!item.next_module_code ||
+                        ev.module_code === item.next_module_code),
+                  );
+                  return (
+                    <SurfaceCard key={item.feedback_id} className="grid gap-2.5">
+                      <div className="flex flex-wrap items-start justify-between gap-2">
+                        <div>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              navigate(`/kopinity/members/${item.person_id}`)
+                            }
+                            className="text-[15px] font-bold text-ops-ink hover:text-ops-accent hover:underline"
+                          >
+                            {item.preferred_name}
+                          </button>
+                          <p className="text-xs text-ops-muted">
+                            {item.member_code} · After {item.module_code} ·{" "}
+                            {formatSgtShortDate(item.submitted_at)}
+                          </p>
+                        </div>
+                        <div className="flex flex-wrap gap-1.5">
+                          {item.contact_opt_in_cb2 === true && (
+                            <Chip tone="teal">CB2 opt-in</Chip>
+                          )}
+                          {item.contact_opt_in_community === true && (
+                            <Chip tone="green">Volunteering opt-in</Chip>
+                          )}
+                          <Chip tone={item.whatsapp_consent ? "green" : "neutral"}>
+                            {item.whatsapp_consent ? "WA OK" : "No WA"}
+                          </Chip>
+                        </div>
+                      </div>
+
+                      {item.contact_opt_in_cb2 === true && openCb2.length > 0 && (
+                        <div className="flex flex-wrap items-center gap-2 pt-1">
+                          <select
+                            aria-label={`Enrol ${item.preferred_name} into upcoming session`}
+                            className={`${opsInputClass} !min-h-[38px] flex-1 !py-1 text-xs`}
+                            value={enrolPicks[item.feedback_id] ?? ""}
+                            onChange={(e) =>
+                              setEnrolPicks((prev) => ({
+                                ...prev,
+                                [item.feedback_id]: e.target.value,
+                              }))
+                            }
+                          >
+                            <option value="">
+                              Enrol in upcoming {item.next_module_code ?? "CB2"}…
+                            </option>
+                            {openCb2.map((ev) => (
+                              <option key={ev.id} value={ev.id}>
+                                {ev.module_code ? `[${ev.module_code}] ` : ""}
+                                {ev.title} · {formatSgtShortDate(ev.starts_at)} (
+                                {ev.seats_available} left)
+                              </option>
+                            ))}
+                          </select>
+                          <OpsButton
+                            variant="primary"
+                            className="!min-h-[38px] !py-1 text-xs"
+                            disabled={
+                              !enrolPicks[item.feedback_id] ||
+                              enrolMutation.isPending
+                            }
+                            onClick={() => {
+                              enrolMutation.mutate({
+                                eventId: Number(enrolPicks[item.feedback_id]),
+                                personId: item.person_id,
+                              });
+                              setEnrolPicks((prev) => ({
+                                ...prev,
+                                [item.feedback_id]: "",
+                              }));
+                            }}
+                          >
+                            Enrol
+                          </OpsButton>
+                        </div>
+                      )}
+                    </SurfaceCard>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        );
+      })()}
     </div>
   );
 }

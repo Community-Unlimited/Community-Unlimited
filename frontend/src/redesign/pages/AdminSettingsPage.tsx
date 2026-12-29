@@ -138,8 +138,9 @@ export function AdminSettingsPage({
               </div>
               <p className="text-xs text-ops-muted">
                 All role checks are enforced server-side against staff account
-                role codes. Partner accounts have read-only access to the Action
-                Queue and no access to audit logs.
+                role codes. Only <code>ops_admin</code> accounts can assign or
+                promote member ranks; partner accounts have read-only access and
+                no access to audit logs.
               </p>
             </SurfaceCard>
           </div>
@@ -169,7 +170,7 @@ export function AdminSettingsPage({
               className={opsInputClass}
               value={auditAction}
               onChange={(e) => setAuditAction(e.target.value)}
-              placeholder="Filter action (e.g. task., approved, gate_changed)…"
+              placeholder="Filter action (e.g. rank_updated, approved, gate_changed)…"
             />
           </div>
 

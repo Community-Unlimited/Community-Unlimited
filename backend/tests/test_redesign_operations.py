@@ -491,7 +491,7 @@ def test_alembic_migration_is_cleanly_reversible(tmp_path: Path):
         )
     eng.dispose()
 
-    # 2. Upgrade to new head -> verify new tables and is_test column exist
+    # 2. Upgrade to new head -> verify new tables, is_test, and rank columns exist
     command.upgrade(alembic_cfg, "head")
     eng = create_engine(db_url)
     insp = inspect(eng)
@@ -500,15 +500,19 @@ def test_alembic_migration_is_cleanly_reversible(tmp_path: Path):
     assert "contact_logs" in tables
     people_cols = {c["name"] for c in insp.get_columns("people")}
     assert "is_test" in people_cols
+    assert "rank" in people_cols
+    assert "rank_updated_at" in people_cols
+    assert "rank_updated_by_id" in people_cols
     with eng.connect() as conn:
         row = conn.exec_driver_sql(
-            "SELECT preferred_name, is_test FROM people WHERE phone_e164 = '+6599990001'"
+            "SELECT preferred_name, is_test, rank FROM people WHERE phone_e164 = '+6599990001'"
         ).one()
         assert row[0] == "Existing Member"
         assert bool(row[1]) is False
+        assert row[2] == "green"
     eng.dispose()
 
-    # 3. Downgrade cleanly back to f3a81d4c90e2 -> verify tables removed & data intact
+    # 3. Downgrade cleanly back to f3a81d4c90e2 -> verify tables and rank columns removed & data intact
     command.downgrade(alembic_cfg, "f3a81d4c90e2")
     eng = create_engine(db_url)
     insp = inspect(eng)
@@ -517,6 +521,7 @@ def test_alembic_migration_is_cleanly_reversible(tmp_path: Path):
     assert "contact_logs" not in tables_after
     people_cols_after = {c["name"] for c in insp.get_columns("people")}
     assert "is_test" not in people_cols_after
+    assert "rank" not in people_cols_after
     with eng.connect() as conn:
         name = conn.exec_driver_sql(
             "SELECT preferred_name FROM people WHERE phone_e164 = '+6599990001'"
@@ -526,3 +531,102 @@ def test_alembic_migration_is_cleanly_reversible(tmp_path: Path):
 
     # 4. Re-upgrade to head to verify idempotent re-application
     command.upgrade(alembic_cfg, "head")
+
+
+def test_member_rank_defaults_admin_only_and_bulk(
+    client: TestClient, auth: dict[str, str], db: Session, pathway
+):
+    coord = StaffUser(
+        email="coord-rank@test.local",
+        full_name="Coordinator",
+        password_hash=hash_password("coord-pass"),
+        role="precinct_coordinator",
+    )
+    trainer = StaffUser(
+        email="trainer-rank@test.local",
+        full_name="Trainer",
+        password_hash=hash_password("trainer-pass"),
+        role="trainer",
+    )
+    db.add_all([coord, trainer])
+    db.commit()
+
+    coord_token = client.post(
+        "/api/auth/login",
+        json={"email": "coord-rank@test.local", "password": "coord-pass"},
+    ).json()["access_token"]
+    coord_auth = {"Authorization": f"Bearer {coord_token}"}
+
+    trainer_token = client.post(
+        "/api/auth/login",
+        json={"email": "trainer-rank@test.local", "password": "trainer-pass"},
+    ).json()["access_token"]
+    trainer_auth = {"Authorization": f"Bearer {trainer_token}"}
+
+    p1 = _register_person(client, name="Alice", phone="91235501", nric="101A")
+    p2 = _register_person(client, name="Bob", phone="91235502", nric="102B")
+
+    # Everyone starts at green on registration
+    person_resp = client.get(f"/api/people/{p1}", headers=auth)
+    assert person_resp.status_code == 200
+    assert person_resp.json()["rank"] == "green"
+
+    # Non-admin staff cannot assign or promote ranks (403)
+    assert (
+        client.patch(
+            f"/api/people/{p1}/rank", headers=coord_auth, json={"rank": "white"}
+        ).status_code
+        == 403
+    )
+    assert (
+        client.patch(
+            f"/api/people/{p1}/rank", headers=trainer_auth, json={"rank": "white"}
+        ).status_code
+        == 403
+    )
+    assert (
+        client.post(
+            "/api/people/ranks/bulk",
+            headers=coord_auth,
+            json={"person_ids": [p1, p2], "rank": "white"},
+        ).status_code
+        == 403
+    )
+
+    # Admin can promote through the ladder and demote back to Nothing ("none")
+    for target in ("white", "gold", "black", "none", "green"):
+        r = client.patch(
+            f"/api/people/{p1}/rank",
+            headers=auth,
+            json={"rank": target, "note": f"Moved to {target}"},
+        )
+        assert r.status_code == 200, r.text
+        data = r.json()
+        assert data["rank"] == target
+        assert data["rank_updated_at"] is not None
+        assert data["rank_updated_by_name"] is not None
+
+    # Bulk rank update by admin
+    bulk = client.post(
+        "/api/people/ranks/bulk",
+        headers=auth,
+        json={"person_ids": [p1, p2, 999999], "rank": "gold", "note": "Cohort graduation"},
+    )
+    assert bulk.status_code == 200, bulk.text
+    bres = bulk.json()
+    assert bres["succeeded"] == 2
+    assert bres["failed"] == 1
+
+    # Filter people by rank & verify pipeline rank counts
+    gold_people = client.get("/api/people?rank=gold", headers=auth).json()
+    assert {p["id"] for p in gold_people} == {p1, p2}
+    pipe = client.get("/api/people-summary/pipeline", headers=auth).json()
+    assert pipe["by_rank"]["gold"] == 2
+    assert pipe["by_rank"]["green"] == 0
+
+    # Verify audit event recorded
+    logs = client.get(
+        "/api/admin/audit-logs?entity_type=person&action=person.rank_updated",
+        headers=auth,
+    ).json()
+    assert len(logs) >= 2

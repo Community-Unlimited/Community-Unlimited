@@ -44,7 +44,14 @@ from app.models.operations import (
     ContactLog,
 )
 from app.models.pathway import Module, Pathway, Qualification
-from app.models.person import Availability, Consent, Person, PersonInterest
+from app.models.person import (
+    DEFAULT_MEMBER_RANK,
+    MEMBER_RANKS,
+    Availability,
+    Consent,
+    Person,
+    PersonInterest,
+)
 from app.models.roster import (
     ASSIGNMENT_STATUSES,
     CAFE_CLOSE,
@@ -67,11 +74,13 @@ __all__ = [
     "CONTACT_OUTCOMES",
     "CONTACT_PURPOSES",
     "DECISION_SOURCE_CHOICES",
+    "DEFAULT_MEMBER_RANK",
     "ENROLLMENT_STATUSES",
     "EVENT_STATUSES",
     "FEEDBACK_MODULE_CODES",
     "IMPROVEMENT_PRIORITY_CHOICES",
     "INTEREST_CHOICES",
+    "MEMBER_RANKS",
     "NEXT_STEP_BY_MODULE",
     "OUTBOUND_STATUSES",
     "READINESS_GATES",

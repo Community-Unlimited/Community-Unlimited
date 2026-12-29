@@ -11,6 +11,7 @@ import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { get, post } from "../../api/client";
 import type {
+  MemberRank,
   PendingQualification,
   Person,
   PipelineSummary,
@@ -26,6 +27,14 @@ import {
   PageHead,
   ProgressBar,
 } from "../primitives";
+import {
+  compareRanks,
+  getRankMeta,
+  MEMBER_RANKS,
+  normalizeRank,
+  RANK_META,
+} from "../rankConfig";
+import { RankBadge } from "../ranks";
 import {
   csvCell,
   formatCuId,
@@ -95,6 +104,12 @@ export function MembersPage({
       : defaultView;
   const quickFilter =
     (searchParams.get("tab") as QuickFilter) || "all";
+  const rankParam = searchParams.get("rank") || "";
+  const rankFilter: MemberRank | "" = MEMBER_RANKS.includes(
+    rankParam as MemberRank,
+  )
+    ? (rankParam as MemberRank)
+    : "";
   const missingModule = searchParams.get("missing") || "";
   const queryText = searchParams.get("q") || "";
   const sortBy = searchParams.get("sort") || "newest";
@@ -229,6 +244,7 @@ export function MembersPage({
         !(p.assisted_registration || p.registration_source === "assisted")
       )
         return false;
+      if (rankFilter && normalizeRank(p.rank) !== rankFilter) return false;
 
       if (!q) return true;
       const haystack = [
@@ -240,6 +256,7 @@ export function MembersPage({
         p.home_zone,
         p.home_precinct,
         p.tier?.tier_label,
+        getRankMeta(p.rank).label,
       ]
         .filter(Boolean)
         .join(" ")
@@ -250,6 +267,13 @@ export function MembersPage({
     const sorted = [...list];
     if (sortBy === "name") {
       sorted.sort((a, b) => a.preferred_name.localeCompare(b.preferred_name));
+    } else if (sortBy === "rank") {
+      sorted.sort((a, b) => {
+        const diff = compareRanks(b.rank, a.rank);
+        return diff !== 0
+          ? diff
+          : a.preferred_name.localeCompare(b.preferred_name);
+      });
     } else if (sortBy === "most_qualified") {
       sorted.sort((a, b) => getVerifiedCount(b) - getVerifiedCount(a));
     } else if (sortBy === "oldest") {
@@ -264,7 +288,7 @@ export function MembersPage({
       );
     }
     return sorted;
-  }, [people, pendingByPerson, quickFilter, queryText, sortBy]);
+  }, [people, pendingByPerson, quickFilter, rankFilter, queryText, sortBy]);
 
   const totalPages = Math.max(1, Math.ceil(filtered.length / pageSize));
   const currentPage = Math.min(page, totalPages);
@@ -277,6 +301,7 @@ export function MembersPage({
     const headers = [
       "Member ID",
       "Preferred Name",
+      "Rank",
       "Status",
       "Tier",
       "Verified Modules",
@@ -291,6 +316,7 @@ export function MembersPage({
         [
           formatCuId(p.id),
           p.preferred_name,
+          getRankMeta(p.rank).label,
           p.status,
           p.tier?.tier_label ?? "Registered",
           `${getVerifiedCount(p)} / 7`,
@@ -487,19 +513,33 @@ export function MembersPage({
             placeholder="Search name, CU-0001, phone, or precinct…"
           />
         </div>
-        <div className="flex gap-2 sm:col-span-5 lg:col-span-6 lg:justify-end">
+        <div className="flex flex-wrap gap-2 sm:col-span-5 lg:col-span-6 lg:justify-end">
+          <select
+            aria-label="Filter by rank"
+            className={`${opsInputClass} max-w-[155px]`}
+            value={rankFilter}
+            onChange={(e) => updateParam("rank", e.target.value || null)}
+          >
+            <option value="">All ranks</option>
+            {MEMBER_RANKS.map((r) => (
+              <option key={r} value={r}>
+                {RANK_META[r].label}
+              </option>
+            ))}
+          </select>
           <select
             aria-label="Sort members"
-            className={`${opsInputClass} max-w-[200px]`}
+            className={`${opsInputClass} max-w-[180px]`}
             value={sortBy}
             onChange={(e) => updateParam("sort", e.target.value)}
           >
             <option value="newest">Newest first</option>
+            <option value="rank">Rank (high → low)</option>
             <option value="name">Name (A–Z)</option>
             <option value="most_qualified">Most qualified</option>
             <option value="oldest">Oldest first</option>
           </select>
-          {(queryText || quickFilter !== "all" || missingModule) && (
+          {(queryText || quickFilter !== "all" || missingModule || rankFilter) && (
             <OpsButton
               variant="secondary"
               onClick={() => setSearchParams(view === defaultView ? {} : { view }, { replace: true })}
@@ -575,6 +615,7 @@ export function MembersPage({
 
                   <div className="flex items-center justify-between gap-2">
                     <div className="flex flex-wrap gap-1.5">
+                      <RankBadge rank={m.rank} />
                       <Chip tone={status.tone}>{status.label}</Chip>
                       <Chip tone={waOk ? "green" : "neutral"}>
                         {waOk ? "WA OK" : "No WA"}
@@ -605,6 +646,7 @@ export function MembersPage({
                 <tr className="border-b border-ops-line bg-[#f8fbfb] text-xs font-semibold uppercase tracking-wider text-ops-muted">
                   <th className="px-4 py-3">Member</th>
                   <th className="px-3 py-3">ID</th>
+                  <th className="px-3 py-3">Rank</th>
                   <th className="px-3 py-3">Status</th>
                   <th className="px-3 py-3">Training (CB1–CB7)</th>
                   <th className="px-3 py-3">Next step</th>
@@ -646,6 +688,9 @@ export function MembersPage({
                       </td>
                       <td className="px-3 py-3 text-xs font-medium tabular-nums text-ops-muted">
                         {formatCuId(m.id)}
+                      </td>
+                      <td className="px-3 py-3">
+                        <RankBadge rank={m.rank} />
                       </td>
                       <td className="px-3 py-3">
                         <Chip tone={status.tone}>{status.label}</Chip>

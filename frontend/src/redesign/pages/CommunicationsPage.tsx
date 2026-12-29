@@ -374,7 +374,7 @@ export function CommunicationsPage() {
           ((activityQuery.data?.manual_contacts.length ?? 0) === 0 ? (
             <EmptyState
               title="No manual contact logs recorded yet"
-              detail="Record a call or WhatsApp outcome from Member 360° or any Action Queue task."
+              detail="Record a call or WhatsApp outcome from any member's 360° profile."
             />
           ) : (
             <SurfaceCard>

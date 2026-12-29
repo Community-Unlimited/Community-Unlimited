@@ -8,12 +8,10 @@
 
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { get, post } from "../../api/client";
+import { useQuery } from "@tanstack/react-query";
+import { get } from "../../api/client";
 import type {
-  ActionTask,
   FeedbackQueueResponse,
-  Finding,
   LaunchControl,
   PendingQualification,
   PipelineSummary,
@@ -38,7 +36,6 @@ import {
   formatSgtDateTime,
   formatSgtShortDate,
   formatSgtTimeRange,
-  useToast,
 } from "../utils";
 import { AddMemberSheet } from "../components/AddMemberSheet";
 
@@ -84,27 +81,21 @@ function findingDestination(code: string): {
       };
     default:
       return {
-        path: "/kopinity/tasks",
-        cta: "View queue",
-        icon: "alert",
+        path: "/kopinity/ranks",
+        cta: "Manage ranks",
+        icon: "award",
       };
   }
 }
 
 export function CommandCentrePage() {
   const navigate = useNavigate();
-  const queryClient = useQueryClient();
-  const { announce } = useToast();
   const [telemetryOpen, setTelemetryOpen] = useState(false);
   const [addMemberOpen, setAddMemberOpen] = useState(false);
 
   const launch = useQuery({
     queryKey: ["launch-control"],
     queryFn: () => get<LaunchControl>("/api/launch-control"),
-  });
-  const tasks = useQuery({
-    queryKey: ["tasks", "open-count"],
-    queryFn: () => get<ActionTask[]>("/api/tasks?workspace=kopinity"),
   });
   const feedback = useQuery({
     queryKey: ["feedback-queue"],
@@ -128,29 +119,6 @@ export function CommandCentrePage() {
     retry: false,
   });
 
-  const createFindingTask = useMutation({
-    mutationFn: (finding: Finding) =>
-      post<ActionTask>("/api/tasks", {
-        workspace: "kopinity",
-        task_type: "readiness_blocker",
-        source_type: "finding",
-        source_id: finding.code,
-        title: finding.title,
-        description: finding.detail,
-        priority: finding.severity === "red" ? "critical" : "high",
-      }),
-    onSuccess: (created) => {
-      queryClient.invalidateQueries({ queryKey: ["tasks"] });
-      announce(
-        created.already_existed
-          ? "An active task already exists — opening it in Action Queue."
-          : "Task created in the shared Action Queue.",
-      );
-      navigate(`/kopinity/tasks?task=${created.id}`);
-    },
-    onError: (err) => announce((err as Error).message, "danger"),
-  });
-
   if (launch.isLoading) {
     return <LoadingSkeleton rows={4} />;
   }
@@ -168,8 +136,10 @@ export function CommandCentrePage() {
   }
 
   const h = launch.data.headline;
-  const openTasks = tasks.data ?? [];
-  const unassignedCount = openTasks.filter((t) => t.owner_id === null).length;
+  const byRank = pipeline.data?.by_rank;
+  const promotedRankCount =
+    (byRank?.white ?? 0) + (byRank?.gold ?? 0) + (byRank?.black ?? 0);
+  const greenRankCount = byRank?.green ?? 0;
   const keenCount = feedback.data?.summary.keen_count ?? 0;
   const requiredSeats = h.learner_seats_total + h.learner_seat_gap;
   const capacityPct =
@@ -206,7 +176,7 @@ export function CommandCentrePage() {
               variant="secondary"
               onClick={() => {
                 void launch.refetch();
-                void tasks.refetch();
+                void pipeline.refetch();
                 void upcomingEvents.refetch();
                 void feedback.refetch();
               }}
@@ -249,24 +219,26 @@ export function CommandCentrePage() {
             onClick={() => navigate("/kopinity/events?tab=planner")}
           />
           <MetricTile
-            label="Open tasks"
-            value={tasks.isSuccess ? String(openTasks.length) : "—"}
+            label="Member ranks"
+            value={pipeline.isSuccess ? `${promotedRankCount} White+` : "—"}
             detail={
-              tasks.isError ? "Task count unavailable" : unassignedCount > 0
-                ? `${unassignedCount} unassigned · Action queue`
-                : "Shared action queue"
+              pipeline.isSuccess
+                ? `${greenRankCount} Green · Admin promotions`
+                : "Rank distribution"
             }
-            onClick={() => navigate("/kopinity/tasks")}
+            onClick={() => navigate("/kopinity/ranks")}
           />
           <MetricTile
-            label="Priority follow-ups"
+            label="Contact opt-ins"
             value={feedback.isSuccess ? String(keenCount) : "—"}
             detail={
-              feedback.isError ? "Feedback count unavailable" : pendingApprovalsCount > 0
-                ? `${pendingApprovalsCount} approvals pending`
-                : "Feedback contact opt-ins"
+              feedback.isError
+                ? "Feedback count unavailable"
+                : pendingApprovalsCount > 0
+                  ? `${pendingApprovalsCount} approvals pending`
+                  : "CB2 & volunteering preferences"
             }
-            onClick={() => navigate("/kopinity/feedback")}
+            onClick={() => navigate("/kopinity/feedback?view=optins")}
           />
         </div>
       </section>
@@ -283,10 +255,10 @@ export function CommandCentrePage() {
             action={
               <button
                 type="button"
-                onClick={() => navigate("/kopinity/tasks")}
+                onClick={() => navigate("/kopinity/ranks")}
                 className="min-h-[40px] px-1 text-sm font-semibold text-ops-accent hover:underline"
               >
-                All tasks ›
+                Manage ranks ›
               </button>
             }
           />
@@ -340,14 +312,6 @@ export function CommandCentrePage() {
                             >
                               {dest.cta} ›
                             </button>
-                            <button
-                              type="button"
-                              disabled={createFindingTask.isPending}
-                              onClick={() => createFindingTask.mutate(finding)}
-                              className="inline-flex min-h-[36px] items-center rounded-lg border border-ops-line bg-ops-panel px-2.5 py-1 text-xs font-semibold text-ops-ink hover:border-ops-accent"
-                            >
-                              + Track as task
-                            </button>
                           </div>
                         </div>
                       </div>
@@ -381,13 +345,13 @@ export function CommandCentrePage() {
 
                 {keenCount > 0 && (
                   <RowItem
-                    icon="tasks"
+                    icon="chart"
                     iconTone="teal"
-                    title="Post-session priority follow-ups"
+                    title="CB2 & volunteering contact opt-ins"
                     subtitle={`${keenCount} participant${
                       keenCount === 1 ? "" : "s"
-                    } opted in for next-step contact`}
-                    onClick={() => navigate("/kopinity/feedback")}
+                    } saved on priority lists for upcoming sessions`}
+                    onClick={() => navigate("/kopinity/feedback?view=optins")}
                   />
                 )}
               </div>

@@ -447,6 +447,7 @@ function AppRoutes() {
                   <Route path="/kopinity/whatsapp" element={<WhatsAppAdmin />} />
                   <Route path="/fitness" element={<FitnessEvent />} />
                   {/* Legacy & redesign route compatibility inside Classic UI */}
+                  <Route path="/kopinity/ranks" element={<People />} />
                   <Route path="/kopinity/tasks" element={<FeedbackQueue />} />
                   <Route path="/kopinity/members" element={new URLSearchParams(location.search).get("view") === "registrations" ? <Signups /> : <People />} />
                   <Route path="/kopinity/members/:personId" element={<People />} />

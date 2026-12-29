@@ -12,6 +12,7 @@ from app.api.routes_public import create_person
 from app.api.routes_tasks import lock_task, serialize_task
 from app.deps import CurrentStaff, DbSession
 from app.models import (
+    MEMBER_RANKS,
     ActionTask,
     AuditEvent,
     ContactLog,
@@ -29,14 +30,19 @@ from app.models import (
 )
 from app.schemas import (
     AuditEventOut,
+    BulkRankUpdateItemResult,
+    BulkRankUpdateRequest,
+    BulkRankUpdateResult,
     ContactLogCreate,
     ContactLogOut,
     Member360Out,
     MemberEnrollmentDetailOut,
     MemberOutboundMessageOut,
     MemberQualificationDetailOut,
+    MemberRank,
     PersonDetailOut,
     PersonUpdateRequest,
+    RankUpdateRequest,
     RegistrationRequest,
     SessionFeedbackOut,
     TierOut,
@@ -61,6 +67,52 @@ _EDIT_ROLES = {
     "trainer",
 }
 
+_RANK_ADMIN_ROLES = {"ops_admin"}
+
+_RANK_LABELS: dict[str, str] = {
+    "none": "Nothing",
+    "green": "Green",
+    "white": "White",
+    "gold": "Gold",
+    "black": "Black",
+}
+
+
+def _require_rank_admin(user: StaffUser) -> None:
+    if user.role not in _RANK_ADMIN_ROLES:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Only administrators can assign or promote member ranks.",
+        )
+
+
+def _rank_updater_names(db: DbSession, people: list[Person]) -> dict[int, str]:
+    ids = {p.rank_updated_by_id for p in people if p.rank_updated_by_id is not None}
+    if not ids:
+        return {}
+    return {
+        s.id: s.full_name
+        for s in db.scalars(select(StaffUser).where(StaffUser.id.in_(ids)))
+    }
+
+
+def _serialize_person_detail(
+    db: DbSession,
+    person: Person,
+    *,
+    rank_updaters: dict[int, str] | None = None,
+) -> PersonDetailOut:
+    detail = PersonDetailOut.model_validate(person)
+    detail.tier = TierOut(**evaluate_tier(db, person).as_dict)  # type: ignore[arg-type]
+    detail.feedback_summary = build_feedback_summary(person.feedback_entries)
+    if person.rank_updated_by_id is not None:
+        if rank_updaters is not None:
+            detail.rank_updated_by_name = rank_updaters.get(person.rank_updated_by_id)
+        else:
+            updater = db.get(StaffUser, person.rank_updated_by_id)
+            detail.rank_updated_by_name = updater.full_name if updater else None
+    return detail
+
 
 def _has_whatsapp_consent(person: Person) -> bool:
     return any(
@@ -74,6 +126,10 @@ def list_people(
     _user: CurrentStaff,
     search: str | None = None,
     deployable: bool | None = None,
+    rank: MemberRank | None = Query(
+        default=None,
+        description="Filter by assigned rank (none, green, white, gold, black).",
+    ),
     missing_module: str | None = Query(
         default=None,
         description="Return only people missing this module code, e.g. CB4. "
@@ -94,6 +150,8 @@ def list_people(
     )
     if not include_test:
         stmt = stmt.where(Person.is_test.is_(False))
+    if rank is not None:
+        stmt = stmt.where(Person.rank == rank)
 
     if sort == "newest":
         stmt = stmt.order_by(Person.created_at.desc(), Person.id.desc())
@@ -124,6 +182,7 @@ def list_people(
 
     people = list(db.scalars(stmt.limit(limit)))
     deployable_ids = deployable_person_ids(db) if deployable is not None else set()
+    rank_updaters = _rank_updater_names(db, people)
 
     out: list[PersonDetailOut] = []
     for person in people:
@@ -135,6 +194,8 @@ def list_people(
         detail = PersonDetailOut.model_validate(person)
         detail.tier = TierOut(**tier.as_dict)  # type: ignore[arg-type]
         detail.feedback_summary = build_feedback_summary(person.feedback_entries)
+        if person.rank_updated_by_id is not None:
+            detail.rank_updated_by_name = rank_updaters.get(person.rank_updated_by_id)
         out.append(detail)
     if sort == "priority":
         out.sort(
@@ -152,10 +213,7 @@ def get_person(person_id: int, db: DbSession, _user: CurrentStaff) -> PersonDeta
     person = db.get(Person, person_id)
     if person is None:
         raise HTTPException(status_code=404, detail="person not found")
-    detail = PersonDetailOut.model_validate(person)
-    detail.tier = TierOut(**evaluate_tier(db, person).as_dict)  # type: ignore[arg-type]
-    detail.feedback_summary = build_feedback_summary(person.feedback_entries)
-    return detail
+    return _serialize_person_detail(db, person)
 
 
 @router.get("/{person_id}/profile", response_model=Member360Out)
@@ -177,9 +235,7 @@ def get_member_360(
     if person is None:
         raise HTTPException(status_code=404, detail="person not found")
 
-    detail = PersonDetailOut.model_validate(person)
-    detail.tier = TierOut(**evaluate_tier(db, person).as_dict)  # type: ignore[arg-type]
-    detail.feedback_summary = build_feedback_summary(person.feedback_entries)
+    detail = _serialize_person_detail(db, person)
 
     # 1. Qualifications across all pathway modules
     modules = list(
@@ -424,10 +480,124 @@ def update_person(
         db.commit()
         db.refresh(person)
 
-    detail = PersonDetailOut.model_validate(person)
-    detail.tier = TierOut(**evaluate_tier(db, person).as_dict)  # type: ignore[arg-type]
-    detail.feedback_summary = build_feedback_summary(person.feedback_entries)
-    return detail
+    return _serialize_person_detail(db, person)
+
+
+@router.patch("/{person_id}/rank", response_model=PersonDetailOut)
+def update_person_rank(
+    person_id: int,
+    payload: RankUpdateRequest,
+    db: DbSession,
+    user: CurrentStaff,
+) -> PersonDetailOut:
+    """Admin-only rank assignment / promotion (Nothing -> Green -> White -> Gold -> Black)."""
+    _require_rank_admin(user)
+    person = db.get(Person, person_id)
+    if person is None:
+        raise HTTPException(status_code=404, detail="person not found")
+
+    old_rank = person.rank
+    new_rank = payload.rank
+    clean_note = (payload.note or "").strip() or None
+
+    if old_rank != new_rank or clean_note is not None:
+        person.rank = new_rank
+        person.rank_updated_at = utcnow()
+        person.rank_updated_by_id = user.id
+        old_label = _RANK_LABELS.get(old_rank, old_rank)
+        new_label = _RANK_LABELS.get(new_rank, new_rank)
+        audit.record(
+            db,
+            action="person.rank_updated",
+            entity_type="person",
+            entity_id=person.id,
+            actor=user,
+            summary=f"changed {person.preferred_name} rank: {old_label} -> {new_label}",
+            detail={
+                "old_rank": old_rank,
+                "new_rank": new_rank,
+                "note": clean_note,
+            },
+        )
+        db.commit()
+        db.refresh(person)
+
+    return _serialize_person_detail(db, person)
+
+
+@router.post("/ranks/bulk", response_model=BulkRankUpdateResult)
+def bulk_update_ranks(
+    payload: BulkRankUpdateRequest,
+    db: DbSession,
+    user: CurrentStaff,
+) -> BulkRankUpdateResult:
+    """Admin-only bulk rank assignment across multiple members."""
+    _require_rank_admin(user)
+
+    clean_note = (payload.note or "").strip() or None
+    new_rank = payload.rank
+    new_label = _RANK_LABELS.get(new_rank, new_rank)
+    now = utcnow()
+    results: list[BulkRankUpdateItemResult] = []
+    succeeded = 0
+    failed = 0
+
+    for pid in sorted(set(payload.person_ids)):
+        person = db.get(Person, pid)
+        if person is None:
+            failed += 1
+            results.append(
+                BulkRankUpdateItemResult(
+                    person_id=pid, ok=False, detail="Member not found"
+                )
+            )
+            continue
+
+        old_rank = person.rank
+        if old_rank == new_rank and clean_note is None:
+            succeeded += 1
+            results.append(
+                BulkRankUpdateItemResult(
+                    person_id=pid,
+                    ok=True,
+                    rank=new_rank,
+                    detail=f"Already {new_label}",
+                )
+            )
+            continue
+
+        person.rank = new_rank
+        person.rank_updated_at = now
+        person.rank_updated_by_id = user.id
+        old_label = _RANK_LABELS.get(old_rank, old_rank)
+        audit.record(
+            db,
+            action="person.rank_updated",
+            entity_type="person",
+            entity_id=person.id,
+            actor=user,
+            summary=f"bulk rank update for {person.preferred_name}: {old_label} -> {new_label}",
+            detail={
+                "old_rank": old_rank,
+                "new_rank": new_rank,
+                "note": clean_note,
+                "bulk": True,
+            },
+        )
+        succeeded += 1
+        results.append(
+            BulkRankUpdateItemResult(
+                person_id=pid,
+                ok=True,
+                rank=new_rank,
+                detail=f"{old_label} -> {new_label}",
+            )
+        )
+
+    db.commit()
+    return BulkRankUpdateResult(
+        succeeded=succeeded, failed=failed, results=results
+    )
 
 
 @router.get("/{person_id}/contacts", response_model=list[ContactLogOut])
@@ -600,9 +770,14 @@ def pipeline_summary(
             )
 
     deployable_ids = deployable_person_ids(db) & included_ids
+    rank_counts = {r: 0 for r in MEMBER_RANKS}
+    for person in people:
+        rank_counts[person.rank] = rank_counts.get(person.rank, 0) + 1
+
     return {
         "registered": len(people),
         "by_module": counts,
+        "by_rank": rank_counts,
         "deployable": len(deployable_ids),
         "missing_exactly_one_module": missing_one,
         "disciples": sum(1 for p in people if p.disciple_status),

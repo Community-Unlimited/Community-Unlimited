@@ -12,7 +12,13 @@ import { useState } from "react";
 import { useLocation, useNavigate, useParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { get, patch, post } from "../../api/client";
-import type { ActionTask, Member360, ScheduledEvent } from "../../api/types";
+import type {
+  Member360,
+  MemberRank,
+  Person,
+  ScheduledEvent,
+  StaffMe,
+} from "../../api/types";
 import { OpsIcon } from "../icons";
 import {
   Chip,
@@ -26,6 +32,14 @@ import {
   SectionHead,
   SurfaceCard,
 } from "../primitives";
+import {
+  getNextRank,
+  getRankMeta,
+  MEMBER_RANKS,
+  normalizeRank,
+  RANK_META,
+} from "../rankConfig";
+import { RankBadge, RankLadderPicker } from "../ranks";
 import {
   formatSgtDateTime,
   formatSgtShortDate,
@@ -82,6 +96,13 @@ export function MemberProfilePage() {
   const [overrideCode, setOverrideCode] = useState<string | null>(null);
   const [overrideReason, setOverrideReason] = useState("");
   const [notesDraft, setNotesDraft] = useState<string | null>(null);
+
+  const meQuery = useQuery({
+    queryKey: ["auth-me"],
+    queryFn: () => get<StaffMe>("/api/auth/me"),
+    staleTime: 5 * 60_000,
+  });
+  const isAdmin = meQuery.data?.role === "ops_admin";
 
   const profileQuery = useQuery({
     queryKey: ["member-360", numericId],
@@ -150,19 +171,14 @@ export function MemberProfilePage() {
     onError: (err) => announce((err as Error).message, "danger"),
   });
 
-  const createTaskMutation = useMutation({
-    mutationFn: () =>
-      post<ActionTask>("/api/tasks", {
-        workspace: "kopinity",
-        task_type: "general",
-        title: `Follow up with ${profileQuery.data?.person.preferred_name ?? "member"}`,
-        priority: "normal",
-        person_id: numericId,
-      }),
-    onSuccess: (task) => {
+  const rankMutation = useMutation({
+    mutationFn: (rank: MemberRank) =>
+      patch<Person>(`/api/people/${numericId}/rank`, { rank }),
+    onSuccess: (updated) => {
       invalidateAll();
-      announce("Follow-up task created in Action Queue.");
-      navigate(`/kopinity/tasks?task=${task.id}`);
+      announce(
+        `${updated.preferred_name} is now ${getRankMeta(updated.rank).label} rank.`,
+      );
     },
     onError: (err) => announce((err as Error).message, "danger"),
   });
@@ -236,6 +252,7 @@ export function MemberProfilePage() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          <RankBadge rank={p.rank} size="md" />
           <Chip tone={p.tier?.deployable ? "green" : "teal"}>
             {p.tier?.deployable ? "Deployment-ready" : `${verifiedCount} / 7 verified`}
           </Chip>
@@ -321,13 +338,66 @@ export function MemberProfilePage() {
                 >
                   Enrol in session
                 </OpsButton>
-                <OpsButton
-                  variant="secondary"
-                  disabled={createTaskMutation.isPending}
-                  onClick={() => createTaskMutation.mutate()}
-                >
-                  + Follow-up task
-                </OpsButton>
+              </div>
+            </SurfaceCard>
+
+            {/* Member Rank Card (Nothing -> Green -> White -> Gold -> Black) */}
+            <SurfaceCard className="grid gap-3">
+              <SectionHead
+                title="Member rank"
+                action={<RankBadge rank={p.rank} size="md" />}
+              />
+              <RankLadderPicker
+                value={normalizeRank(p.rank)}
+                disabled={!isAdmin || rankMutation.isPending}
+                onChange={(next) => {
+                  if (next !== normalizeRank(p.rank)) {
+                    rankMutation.mutate(next);
+                  }
+                }}
+              />
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-ops-muted">
+                <span>
+                  {p.rank_updated_at
+                    ? `Updated ${formatSgtShortDate(p.rank_updated_at)}${
+                        p.rank_updated_by_name
+                          ? ` by ${p.rank_updated_by_name}`
+                          : ""
+                      }`
+                    : "Starting rank (Green) · Promotions are admin-only"}
+                </span>
+                {isAdmin && (() => {
+                  const next = getNextRank(p.rank);
+                  return (
+                    <div className="flex items-center gap-2">
+                      <select
+                        aria-label={`Assign rank for ${p.preferred_name}`}
+                        className={`${opsInputClass} !min-h-[36px] !w-[116px] !py-1 text-xs`}
+                        value={normalizeRank(p.rank)}
+                        disabled={rankMutation.isPending}
+                        onChange={(e) =>
+                          rankMutation.mutate(e.target.value as MemberRank)
+                        }
+                      >
+                        {MEMBER_RANKS.map((r) => (
+                          <option key={r} value={r}>
+                            {RANK_META[r].label}
+                          </option>
+                        ))}
+                      </select>
+                      {next && (
+                        <OpsButton
+                          variant="primary"
+                          className="!min-h-[36px] !py-1 text-xs"
+                          disabled={rankMutation.isPending}
+                          onClick={() => rankMutation.mutate(next)}
+                        >
+                          Promote → {RANK_META[next].label}
+                        </OpsButton>
+                      )}
+                    </div>
+                  );
+                })()}
               </div>
             </SurfaceCard>
 
@@ -380,16 +450,6 @@ export function MemberProfilePage() {
           <div className="grid content-start gap-4 lg:col-span-5">
             <SurfaceCard className="grid gap-2">
               <SectionHead title="Recent activity" />
-              {data.tasks.slice(0, 2).map((t) => (
-                <RowItem
-                  key={`task-${t.id}`}
-                  icon="clock"
-                  iconTone="amber"
-                  title={t.title}
-                  subtitle={`Task · ${t.status.replaceAll("_", " ")}`}
-                  onClick={() => navigate(`/kopinity/tasks?task=${t.id}`)}
-                />
-              ))}
               {data.feedback_entries.slice(0, 2).map((fb) => (
                 <RowItem
                   key={`fb-${fb.id}`}
@@ -416,8 +476,7 @@ export function MemberProfilePage() {
                   onClick={() => setTab("Communications")}
                 />
               ))}
-              {data.tasks.length === 0 &&
-                data.feedback_entries.length === 0 &&
+              {data.feedback_entries.length === 0 &&
                 data.contact_logs.length === 0 && (
                   <p className="py-2 text-xs text-ops-muted">
                     Registered {formatSgtDateTime(p.created_at)}.
