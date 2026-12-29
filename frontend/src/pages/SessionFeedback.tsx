@@ -16,7 +16,7 @@
  *    straight into the member's Kopinity Passport with a confirmation banner.
  */
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
   Link,
   useLocation,
@@ -271,6 +271,24 @@ export default function SessionFeedback({
   const [hasToken, setHasToken] = useState<boolean>(() =>
     Boolean(getPassportToken()),
   );
+  const [justRegisteredNotice, setJustRegisteredNotice] = useState<boolean>(
+    () =>
+      Boolean(
+        (location.state as { justRegistered?: boolean } | null)?.justRegistered,
+      ),
+  );
+
+  useEffect(() => {
+    const incoming = (location.state as { justRegistered?: boolean } | null)
+      ?.justRegistered;
+    if (incoming) {
+      window.scrollTo({ top: 0, behavior: "auto" });
+      navigate(`${location.pathname}${location.search}`, {
+        replace: true,
+        state: null,
+      });
+    }
+  }, [location.pathname, location.search, location.state, navigate]);
 
   // Step 1: Passport unlock gate state
   const [phone, setPhone] = useState("");
@@ -373,6 +391,7 @@ export default function SessionFeedback({
     setPassportToken(null);
     queryClient.removeQueries({ queryKey: ["passport-me"] });
     setHasToken(false);
+    setJustRegisteredNotice(false);
     setPhone("");
     setNricLast4("");
     setUnlockError(null);
@@ -746,6 +765,23 @@ export default function SessionFeedback({
 
   return (
     <div className="mx-auto max-w-2xl space-y-5">
+      {justRegisteredNotice && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="flex items-start gap-3 rounded-2xl border border-cu-green/40 bg-cu-green-tint px-4 py-3.5 text-sm text-cu-ink shadow-[0_2px_10px_rgba(23,128,79,0.08)]"
+        >
+          <CheckCircleIcon className="mt-0.5 size-5 shrink-0 text-cu-green" />
+          <p className="leading-relaxed">
+            <strong className="text-cu-emerald">You&apos;re registered!</strong>{" "}
+            Complete this quick {moduleCode} feedback below to{" "}
+            {moduleCode === "COMMUNITY"
+              ? "save your check-in to your Kopinity Passport."
+              : `collect your ${moduleCode} stamp in your Kopinity Passport.`}
+          </p>
+        </div>
+      )}
+
       {/* Personal Passport + KOPINITY Header */}
       <header className="overflow-hidden rounded-2xl border border-cu-emerald bg-cu-emerald text-white shadow-[0_8px_24px_rgba(5,53,49,0.14)]">
         <div aria-hidden="true" className="h-2 w-full bg-cu-teal" />

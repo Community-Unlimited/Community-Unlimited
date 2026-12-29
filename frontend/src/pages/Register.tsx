@@ -12,7 +12,8 @@
  */
 
 import { useRef, useState } from "react";
-import { Link, useLocation, useSearchParams } from "react-router-dom";
+import { Link, useLocation, useNavigate, useSearchParams } from "react-router-dom";
+import { useQueryClient } from "@tanstack/react-query";
 import { ATTRIBUTION_SOURCE_OPTIONS } from "../api/attribution";
 import { post, setPassportToken } from "../api/client";
 import type { Person, Tier } from "../api/types";
@@ -203,8 +204,17 @@ interface RegisterLocationState {
 
 export default function Register() {
   const location = useLocation();
+  const navigate = useNavigate();
+  const queryClient = useQueryClient();
   const [searchParams] = useSearchParams();
   const navState = (location.state as RegisterLocationState | null) ?? null;
+  const feedbackReturnTo =
+    navState?.returnTo &&
+    navState.returnTo !== "/passport" &&
+    navState.returnTo.startsWith("/") &&
+    !navState.returnTo.startsWith("//")
+      ? navState.returnTo
+      : null;
   const formTopRef = useRef<HTMLDivElement>(null);
   const [step, setStep] = useState<StepId>(1);
 
@@ -475,6 +485,15 @@ export default function Register() {
       });
       if (result.passport_token) {
         setPassportToken(result.passport_token);
+        queryClient.removeQueries({ queryKey: ["passport-me"] });
+      }
+      if (!result.already_registered && result.passport_token && feedbackReturnTo) {
+        window.scrollTo({ top: 0, behavior: "auto" });
+        navigate(feedbackReturnTo, {
+          replace: true,
+          state: { justRegistered: true },
+        });
+        return;
       }
       setDone(result);
     } catch (err) {
@@ -1425,7 +1444,13 @@ export default function Register() {
                   disabled={busy}
                   className="py-3.5 text-[1.0625rem] shadow-[0_6px_18px_rgba(234,92,42,0.22)] focus-visible:outline-2 focus-visible:outline-transparent focus-visible:ring-4 focus-visible:ring-cu-teal-ink/30 sm:flex-1"
                 >
-                  {busy ? "Sending…" : "Complete Registration"}
+                  {busy
+                    ? feedbackReturnTo
+                      ? `Opening ${navState?.returnModule ?? "Session"} Feedback…`
+                      : "Sending…"
+                    : feedbackReturnTo
+                      ? `Register & Go to ${navState?.returnModule ?? "Session"} Feedback`
+                      : "Complete Registration"}
                 </Button>
               </div>
               <p className="text-center text-cu-caption text-cu-body-text">
