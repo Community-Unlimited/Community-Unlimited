@@ -8,15 +8,21 @@ from event registration via a scoped member passport token.
 from __future__ import annotations
 
 import hmac
+from datetime import datetime
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi.security import HTTPAuthorizationCredentials
-from sqlalchemy import select
+from sqlalchemy import select, update
 
 from app.deps import CurrentPassportPerson, DbSession, bearer
 from app.models import Enrollment, Module, Person, ScheduledEvent, SessionFeedback, utcnow
 from app.schemas import (
+    CB2EligibilityOut,
+    CB2EnrollmentSummaryOut,
+    CB2RegisterRequest,
+    CB2RegisterResponse,
+    CB2SessionOptionOut,
     FeedbackOptInRequest,
     FeedbackOptInResponse,
     PassportLookupRequest,
@@ -32,12 +38,17 @@ from app.services import audit
 from app.services.feedback import (
     MODULE_DISPLAY_NAMES,
     build_passport,
+    format_member_code,
+    mask_phone,
     next_step_label,
     resolve_next_module,
 )
 from app.services.qualification import award_from_feedback, evaluate_tier
 
 router = APIRouter(prefix="/api/passport", tags=["passport"])
+
+_CB2_BOOKABLE_EVENT_STATUSES = ("open", "full", "waitlist")
+_CB2_ACTIVE_ENROLLMENT_STATUSES = ("registered", "confirmed", "waitlisted", "invited")
 
 _NOT_REGISTERED_DETAIL = (
     "We didn't find this mobile number in Kopinity yet. "
@@ -392,4 +403,314 @@ def update_feedback_opt_ins(
     return FeedbackOptInResponse(
         feedback=SessionFeedbackOut.model_validate(record),
         priority_banner=banner,
+    )
+
+
+# --------------------------------------------------------------------------
+# CB2 self-registration (eligible registered members with approved CB1 only)
+# --------------------------------------------------------------------------
+
+
+def _lock_event(db: DbSession, event_id: int) -> ScheduledEvent:
+    """Serialize self-registration seat checks against concurrent requests."""
+    if db.get_bind().dialect.name == "sqlite":
+        db.execute(
+            update(ScheduledEvent)
+            .where(ScheduledEvent.id == event_id)
+            .values(id=ScheduledEvent.id, updated_at=ScheduledEvent.updated_at)
+        )
+    event = db.get(ScheduledEvent, event_id, with_for_update=True)
+    if event is None:
+        raise HTTPException(status_code=404, detail="session not found")
+    return event
+
+
+def _find_active_cb2_enrollment(
+    db: DbSession, person_id: int, now: datetime
+) -> Enrollment | None:
+    return db.scalar(
+        select(Enrollment)
+        .join(ScheduledEvent)
+        .join(Module, ScheduledEvent.module_id == Module.id)
+        .where(
+            Enrollment.person_id == person_id,
+            Enrollment.status.in_(_CB2_ACTIVE_ENROLLMENT_STATUSES),
+            ScheduledEvent.kind == "training",
+            Module.code == "CB2",
+            ScheduledEvent.ends_at >= now,
+            ScheduledEvent.status.not_in(("cancelled", "completed")),
+        )
+        .order_by(ScheduledEvent.starts_at.asc(), Enrollment.id.asc())
+    )
+
+
+def _list_open_cb2_sessions(
+    db: DbSession, now: datetime
+) -> list[CB2SessionOptionOut]:
+    events = list(
+        db.scalars(
+            select(ScheduledEvent)
+            .join(Module, ScheduledEvent.module_id == Module.id)
+            .where(
+                ScheduledEvent.kind == "training",
+                Module.code == "CB2",
+                ScheduledEvent.status.in_(_CB2_BOOKABLE_EVENT_STATUSES),
+                ScheduledEvent.starts_at >= now,
+            )
+            .order_by(ScheduledEvent.starts_at.asc(), ScheduledEvent.id.asc())
+        )
+    )
+    return [
+        CB2SessionOptionOut(
+            id=ev.id,
+            title=ev.title,
+            venue=ev.venue,
+            starts_at=ev.starts_at,
+            ends_at=ev.ends_at,
+            capacity=ev.capacity,
+            seats_taken=ev.seats_taken,
+            seats_available=ev.seats_available,
+            is_full=ev.status == "waitlist" or ev.seats_available <= 0,
+            status=ev.status,
+            notes=ev.notes,
+        )
+        for ev in events
+    ]
+
+
+def _cb2_enrollment_summary(enrollment: Enrollment) -> CB2EnrollmentSummaryOut:
+    ev = enrollment.event
+    return CB2EnrollmentSummaryOut(
+        enrollment_id=enrollment.id,
+        event_id=ev.id,
+        title=ev.title,
+        venue=ev.venue,
+        starts_at=ev.starts_at,
+        ends_at=ev.ends_at,
+        status=enrollment.status,
+        waitlisted=enrollment.status == "waitlisted",
+    )
+
+
+@router.get("/cb2/status", response_model=CB2EligibilityOut)
+def get_cb2_registration_status(
+    person: CurrentPassportPerson, db: DbSession
+) -> CB2EligibilityOut:
+    """Check whether the verified member is eligible to register for CB2 and list open dates.
+
+    Eligibility strictly requires an approved CB1 qualification (earned via CB1
+    post-session QR feedback or staff approval).
+    """
+    now = utcnow()
+    tier = evaluate_tier(db, person)
+    cb1_completed = "CB1" in tier.core_completed
+    cb1_pending = "CB1" in tier.pending_approval
+    cb2_completed = "CB2" in tier.core_completed
+    cb2_pending = "CB2" in tier.pending_approval
+    active_enr = _find_active_cb2_enrollment(db, person.id, now)
+
+    sessions: list[CB2SessionOptionOut] = []
+    if cb2_completed:
+        state = "already_completed"
+        eligible = False
+        message = (
+            "You have already completed CB2 (Espresso Techniques) "
+            "and earned your CB2 stamp!"
+        )
+    elif cb2_pending:
+        state = "already_completed"
+        eligible = False
+        message = (
+            "You have already attended CB2 (Espresso Techniques), "
+            "and your stamp is awaiting trainer sign-off."
+        )
+    elif not cb1_completed:
+        state = "cb1_incomplete"
+        eligible = False
+        if cb1_pending:
+            message = (
+                "We see you attended CB1 (Brew Techniques), and your CB1 stamp "
+                "is awaiting trainer approval. Once approved, you can register for CB2."
+            )
+        else:
+            message = (
+                "Only registered members who have completed CB1 (Brew Techniques) "
+                "can apply for CB2."
+            )
+    elif active_enr is not None:
+        state = "already_enrolled"
+        eligible = False
+        message = (
+            "You're already on the waitlist for an upcoming CB2 session."
+            if active_enr.status == "waitlisted"
+            else "You're already registered for an upcoming CB2 session."
+        )
+    else:
+        state = "eligible"
+        eligible = True
+        sessions = _list_open_cb2_sessions(db, now)
+        message = (
+            "Choose a CB2 session below to book your seat."
+            if sessions
+            else (
+                "You're eligible for CB2! No upcoming CB2 dates are open for "
+                "booking right now — we'll let you know as soon as new dates open."
+            )
+        )
+
+    return CB2EligibilityOut(
+        person_id=person.id,
+        member_code=format_member_code(person.id),
+        preferred_name=person.preferred_name,
+        phone_masked=mask_phone(person.phone_e164),
+        cb1_completed=cb1_completed,
+        cb1_pending=cb1_pending,
+        cb2_completed=cb2_completed,
+        cb2_pending=cb2_pending,
+        eligible=eligible,
+        eligibility_state=state,  # type: ignore[arg-type]
+        message=message,
+        active_enrollment=(
+            _cb2_enrollment_summary(active_enr) if active_enr is not None else None
+        ),
+        sessions=sessions,
+    )
+
+
+@router.post("/cb2/register", response_model=CB2RegisterResponse)
+def register_for_cb2(
+    payload: CB2RegisterRequest,
+    person: CurrentPassportPerson,
+    db: DbSession,
+) -> CB2RegisterResponse:
+    """Self-register an eligible member (approved CB1) into a scheduled CB2 session.
+
+    Enforces locked 10-seat capacity atomically; full sessions place the member
+    on the waitlist rather than overbooking.
+    """
+    now = utcnow()
+    tier = evaluate_tier(db, person)
+    cb1_completed = "CB1" in tier.core_completed
+    cb1_pending = "CB1" in tier.pending_approval
+    cb2_completed = "CB2" in tier.core_completed
+    cb2_pending = "CB2" in tier.pending_approval
+
+    if cb2_completed or cb2_pending:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Our records show you have already completed CB2 (Espresso Techniques).",
+        )
+
+    if not cb1_completed:
+        detail = (
+            "Your CB1 (Brew Techniques) attendance is still awaiting trainer approval. "
+            "Once approved, you can register for CB2."
+            if cb1_pending
+            else "Only registered members who have completed CB1 (Brew Techniques) can register for CB2."
+        )
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=detail)
+
+    event = _lock_event(db, payload.event_id)
+    db.refresh(event, attribute_names=["enrollments", "module"])
+
+    if (
+        event.kind != "training"
+        or event.module is None
+        or event.module.code.upper() != "CB2"
+    ):
+        raise HTTPException(
+            status_code=422,
+            detail="The selected session is not a CB2 workshop.",
+        )
+
+    if event.status not in _CB2_BOOKABLE_EVENT_STATUSES:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="This CB2 session is not open for registration.",
+        )
+
+    if event.starts_at < now:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="This CB2 session has already started or ended.",
+        )
+
+    active_enr = _find_active_cb2_enrollment(db, person.id, now)
+    if active_enr is not None:
+        if active_enr.event_id == event.id:
+            detail = (
+                "You are already on the waitlist for this CB2 session."
+                if active_enr.status == "waitlisted"
+                else "You are already registered for this CB2 session."
+            )
+        else:
+            detail = (
+                "You are already registered for an upcoming CB2 session. "
+                "Please check your Kopinity Passport or contact our team if you need to change dates."
+            )
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=detail)
+
+    existing_on_event = db.scalar(
+        select(Enrollment).where(
+            Enrollment.event_id == event.id,
+            Enrollment.person_id == person.id,
+        )
+    )
+
+    waitlisted = event.status == "waitlist" or event.seats_taken >= event.capacity
+    new_status = "waitlisted" if waitlisted else "registered"
+    clean_notes = (payload.notes or "").strip() or None
+
+    if existing_on_event is not None:
+        existing_on_event.status = new_status
+        existing_on_event.source = "self"
+        existing_on_event.notes = clean_notes
+        enrollment = existing_on_event
+    else:
+        enrollment = Enrollment(
+            event_id=event.id,
+            person_id=person.id,
+            status=new_status,
+            source="self",
+            notes=clean_notes,
+        )
+        db.add(enrollment)
+
+    db.flush()
+    db.refresh(event, attribute_names=["enrollments"])
+    if event.status in ("open", "full"):
+        event.status = "full" if event.seats_taken >= event.capacity else "open"
+
+    audit.record(
+        db,
+        action="enrollment.self_registered",
+        entity_type="enrollment",
+        entity_id=enrollment.id,
+        actor_type="system",
+        summary=(
+            f"{person.preferred_name} self-registered for CB2 "
+            f"({event.title!r}, {enrollment.status})"
+        ),
+        detail={
+            "person_id": person.id,
+            "event_id": event.id,
+            "module_code": "CB2",
+            "status": enrollment.status,
+            "source": "self",
+        },
+    )
+    db.commit()
+    db.refresh(enrollment)
+
+    message = (
+        f"This CB2 session is currently full, so we've added you to the waitlist for {event.title}. "
+        "Our Kopinity team will reach out if a seat opens up."
+        if waitlisted
+        else f"You're booked for CB2! We've saved your seat for {event.title} and updated your Kopinity Passport."
+    )
+
+    return CB2RegisterResponse(
+        enrollment=_cb2_enrollment_summary(enrollment),
+        message=message,
+        passport=build_passport(db, person),
     )

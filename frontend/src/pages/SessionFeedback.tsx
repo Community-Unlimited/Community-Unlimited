@@ -390,6 +390,7 @@ export default function SessionFeedback({
   function handleSwitchPerson() {
     setPassportToken(null);
     queryClient.removeQueries({ queryKey: ["passport-me"] });
+    queryClient.removeQueries({ queryKey: ["passport-cb2-status"] });
     setHasToken(false);
     setJustRegisteredNotice(false);
     setPhone("");
@@ -438,6 +439,7 @@ export default function SessionFeedback({
       );
       setPassportToken(res.passport_token);
       queryClient.setQueryData(["passport-me"], res.passport);
+      queryClient.removeQueries({ queryKey: ["passport-cb2-status"] });
       setHasToken(true);
       setPhone("");
       setNricLast4("");
@@ -570,9 +572,10 @@ export default function SessionFeedback({
       );
       setPassportToken(res.passport_token);
       setRedirecting(true);
-      await queryClient
-        .invalidateQueries({ queryKey: ["passport-me"] })
-        .catch(() => undefined);
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["passport-me"] }),
+        queryClient.invalidateQueries({ queryKey: ["passport-cb2-status"] }),
+      ]).catch(() => undefined);
       window.scrollTo({ top: 0, behavior: "auto" });
       navigate("/passport", {
         replace: true,

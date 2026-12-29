@@ -480,6 +480,16 @@ export function AcademyPage() {
     }
   };
 
+  const copyCb2RegistrationLink = async (ev: ScheduledEvent) => {
+    const url = `${window.location.origin}/register-CB2?event_id=${ev.id}`;
+    try {
+      await navigator.clipboard.writeText(url);
+      announce(`Copied CB2 registration link: ${url}`);
+    } catch {
+      announce(`CB2 registration link: ${url}`);
+    }
+  };
+
   const enrolledPersonIds = useMemo(
     () =>
       new Set((enrollmentsQuery.data ?? []).map((e) => e.person_id)),
@@ -889,6 +899,15 @@ export function AcademyPage() {
                 <OpsIcon name="chat" className="size-4" />
                 Review &amp; Send Invites
               </OpsButton>
+              {activeSession.module_code === "CB2" && (
+                <OpsButton
+                  variant="secondary"
+                  className="!min-h-[40px] !py-1.5 text-xs"
+                  onClick={() => void copyCb2RegistrationLink(activeSession)}
+                >
+                  Copy CB2 Registration Link
+                </OpsButton>
+              )}
               <OpsButton
                 variant="secondary"
                 className="!min-h-[40px] !py-1.5 text-xs"

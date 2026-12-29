@@ -96,6 +96,8 @@ def test_root_level_file_is_served(spa_client: TestClient) -> None:
         "/people",
         "/events",
         "/register",
+        "/register-CB2",
+        "/register/cb2",
         "/passport",
         "/feedback-CB1",
         "/feedback-CB2",

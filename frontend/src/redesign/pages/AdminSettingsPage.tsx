@@ -27,7 +27,7 @@ import {
   SectionHead,
   SurfaceCard,
 } from "../primitives";
-import { formatSgtDateTime, opsInputClass } from "../utils";
+import { formatSgtDateTime, opsInputClass, useToast } from "../utils";
 
 type AdminSection = "users" | "audit" | "settings";
 
@@ -39,6 +39,7 @@ export function AdminSettingsPage({
   onUseClassic: () => void;
 }) {
   const navigate = useNavigate();
+  const { announce } = useToast();
   const [auditEntity, setAuditEntity] = useState("");
   const [auditAction, setAuditAction] = useState("");
 
@@ -296,6 +297,25 @@ export function AdminSettingsPage({
               >
                 Public Registration (/register) ›
               </Link>
+              <Link
+                to="/register-CB2"
+                className="inline-flex min-h-[40px] items-center rounded-[10px] border border-ops-line bg-ops-page px-3.5 text-xs font-semibold text-ops-brand hover:border-ops-accent"
+              >
+                CB2 Registration (/register-CB2) ›
+              </Link>
+              <OpsButton
+                variant="secondary"
+                className="!min-h-[40px] !py-1.5 text-xs"
+                onClick={() => {
+                  const url = `${window.location.origin}/register-CB2`;
+                  navigator.clipboard
+                    ?.writeText(url)
+                    .then(() => announce(`Copied CB2 registration link: ${url}`))
+                    .catch(() => announce(`CB2 registration link: ${url}`));
+                }}
+              >
+                Copy CB2 Registration Link
+              </OpsButton>
               <Link
                 to="/passport"
                 className="inline-flex min-h-[40px] items-center rounded-[10px] border border-ops-line bg-ops-page px-3.5 text-xs font-semibold text-ops-brand hover:border-ops-accent"

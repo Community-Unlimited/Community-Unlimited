@@ -234,6 +234,57 @@ export interface FeedbackOptInResponse {
   priority_banner: string;
 }
 
+export interface CB2SessionOption {
+  id: number;
+  title: string;
+  venue: string;
+  starts_at: string;
+  ends_at: string;
+  capacity: number;
+  seats_taken: number;
+  seats_available: number;
+  is_full: boolean;
+  status: string;
+  notes: string | null;
+}
+
+export interface CB2EnrollmentSummary {
+  enrollment_id: number;
+  event_id: number;
+  title: string;
+  venue: string;
+  starts_at: string;
+  ends_at: string;
+  status: string;
+  waitlisted: boolean;
+}
+
+export interface CB2Eligibility {
+  person_id: number;
+  member_code: string;
+  preferred_name: string;
+  phone_masked: string;
+  cb1_completed: boolean;
+  cb1_pending: boolean;
+  cb2_completed: boolean;
+  cb2_pending: boolean;
+  eligible: boolean;
+  eligibility_state:
+    | "eligible"
+    | "cb1_incomplete"
+    | "already_enrolled"
+    | "already_completed";
+  message: string;
+  active_enrollment: CB2EnrollmentSummary | null;
+  sessions: CB2SessionOption[];
+}
+
+export interface CB2RegisterResponse {
+  enrollment: CB2EnrollmentSummary;
+  message: string;
+  passport: PassportData;
+}
+
 export interface FeedbackQueueItem {
   feedback_id: number;
   person_id: number;

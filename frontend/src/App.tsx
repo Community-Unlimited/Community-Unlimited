@@ -13,6 +13,7 @@ import { getToken, setToken } from "./api/client";
 import kopinityLogoWhite from "./assets/kopinity-logo-white.png";
 import { GridIcon } from "./components/icons";
 import PublicShell from "./components/PublicShell";
+import CB2Register from "./pages/CB2Register";
 import CommandCentre from "./pages/CommandCentre";
 import EventHub from "./pages/EventHub";
 import Events from "./pages/Events";
@@ -392,6 +393,13 @@ function AppRoutes() {
           <PublicShell>
             <Register />
           </PublicShell>
+        }
+      />
+      <Route path="/register-CB2" element={<CB2Register />} />
+      <Route
+        path="/register/cb2"
+        element={
+          <Navigate to={{ pathname: "/register-CB2", search: location.search }} replace />
         }
       />
       {/* QR-triggered session feedback routes (gated inside personal Passport) */}

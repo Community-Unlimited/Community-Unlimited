@@ -636,6 +636,63 @@ class SessionFeedbackResponse(BaseModel):
     priority_banner: str
 
 
+class CB2SessionOptionOut(BaseModel):
+    id: int
+    title: str
+    venue: str
+    starts_at: datetime
+    ends_at: datetime
+    capacity: int
+    seats_taken: int
+    seats_available: int
+    is_full: bool
+    status: str
+    notes: str | None = None
+
+
+class CB2EnrollmentSummaryOut(BaseModel):
+    enrollment_id: int
+    event_id: int
+    title: str
+    venue: str
+    starts_at: datetime
+    ends_at: datetime
+    status: str
+    waitlisted: bool
+
+
+class CB2EligibilityOut(BaseModel):
+    person_id: int
+    member_code: str
+    preferred_name: str
+    phone_masked: str
+    cb1_completed: bool
+    cb1_pending: bool
+    cb2_completed: bool
+    cb2_pending: bool
+    eligible: bool
+    eligibility_state: Literal[
+        "eligible",
+        "cb1_incomplete",
+        "already_enrolled",
+        "already_completed",
+    ]
+    message: str
+    active_enrollment: CB2EnrollmentSummaryOut | None = None
+    sessions: list[CB2SessionOptionOut] = Field(default_factory=list)
+
+
+class CB2RegisterRequest(BaseModel):
+    event_id: int = Field(gt=0)
+    notes: str | None = Field(default=None, max_length=500)
+
+
+class CB2RegisterResponse(BaseModel):
+    enrollment: CB2EnrollmentSummaryOut
+    message: str
+    passport: PassportOut
+
+
 class FeedbackQueueItemOut(BaseModel):
     feedback_id: int
     person_id: int

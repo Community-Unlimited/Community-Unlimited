@@ -365,6 +365,8 @@ export default function Register() {
 
   function resetForm() {
     setPassportToken(null);
+    queryClient.removeQueries({ queryKey: ["passport-me"] });
+    queryClient.removeQueries({ queryKey: ["passport-cb2-status"] });
     setDone(null);
     setStep(1);
     setName("");
@@ -488,6 +490,7 @@ export default function Register() {
       if (result.passport_token) {
         setPassportToken(result.passport_token);
         queryClient.removeQueries({ queryKey: ["passport-me"] });
+        queryClient.removeQueries({ queryKey: ["passport-cb2-status"] });
       }
       if (!result.already_registered && result.passport_token && feedbackReturnTo) {
         window.scrollTo({ top: 0, behavior: "auto" });

@@ -12,7 +12,7 @@
  */
 
 import { useEffect, useState } from "react";
-import { useLocation, useNavigate } from "react-router-dom";
+import { Link, useLocation, useNavigate } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import kopinityLogoWhite from "../assets/kopinity-logo-white.png";
 import {
@@ -235,6 +235,7 @@ export default function Passport() {
       );
       setPassportToken(res.passport_token);
       queryClient.setQueryData(["passport-me"], res.passport);
+      queryClient.removeQueries({ queryKey: ["passport-cb2-status"] });
       setHasToken(true);
       setPhone("");
       setNricLast4("");
@@ -259,6 +260,7 @@ export default function Passport() {
   function handleSwitchPerson() {
     setPassportToken(null);
     queryClient.removeQueries({ queryKey: ["passport-me"] });
+    queryClient.removeQueries({ queryKey: ["passport-cb2-status"] });
     setHasToken(false);
     setFeedbackNotice(null);
     setError(null);
@@ -516,6 +518,18 @@ export default function Passport() {
                       </div>
                     )}
                   </div>
+
+                  {stamp.code === "CB2" && stamp.status === "next" && (
+                    <div className="mt-4 border-t border-cu-line pt-3">
+                      <Link
+                        to="/register-CB2"
+                        className="tap-target inline-flex items-center justify-center gap-1.5 rounded-xl bg-cu-orange px-4 py-2 text-sm font-bold text-cu-emerald-ink shadow-[0_3px_10px_rgba(234,92,42,0.18)] transition hover:brightness-110"
+                      >
+                        Register for CB2
+                        <ArrowRightIcon className="size-4" />
+                      </Link>
+                    </div>
+                  )}
 
                   {stamp.feedback_submitted && (
                     <div className="mt-4 border-t border-cu-line pt-3">

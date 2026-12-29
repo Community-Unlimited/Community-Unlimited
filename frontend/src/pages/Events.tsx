@@ -739,6 +739,28 @@ export default function Events() {
                       Send WhatsApp Invites
                     </button>
 
+                    {ev.module_code === "CB2" && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const url = `${window.location.origin}/register-CB2?event_id=${ev.id}`;
+                          navigator.clipboard
+                            ?.writeText(url)
+                            .then(() =>
+                              setNotice(
+                                `Copied CB2 registration link for “${ev.title}”: ${url}`,
+                              ),
+                            )
+                            .catch(() =>
+                              setNotice(`CB2 registration link: ${url}`),
+                            );
+                        }}
+                        className="inline-flex items-center gap-1.5 rounded-xl border border-cu-orange/45 bg-cu-orange-tint/70 px-3 py-1.5 text-xs font-semibold text-cu-orange-ink transition hover:bg-cu-orange-tint"
+                      >
+                        Copy CB2 Registration Link
+                      </button>
+                    )}
+
                     <button
                       type="button"
                       onClick={() => {
