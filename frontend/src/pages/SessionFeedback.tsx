@@ -1220,21 +1220,32 @@ export default function SessionFeedback({
               </fieldset>
             )}
 
-            {/* One last drop... (optional) */}
+            {/* Q6 (or Q7 when attribution is shown): Open-ended feedback */}
             <div className="border-t border-cu-line pt-6">
-              <Field
-                label="One last drop... (optional)"
-                hint="What surprised you today? Something you loved? Something we could do better?"
-              >
-                <textarea
-                  rows={3}
-                  className={formInputClass}
-                  value={comments}
-                  onChange={(e) => setComments(e.target.value)}
-                  maxLength={1000}
-                  placeholder="Spill the beans..."
-                />
-              </Field>
+              <div className="flex flex-wrap items-baseline justify-between gap-2">
+                <label
+                  htmlFor="cb1-other-feedback"
+                  className="text-cu-h3 font-bold text-cu-emerald"
+                >
+                  {skipQ6 ? "Q6" : "Q7"}. Any other feedback?
+                </label>
+                <span className="rounded-full border border-cu-border bg-cu-panel px-2.5 py-0.5 text-xs font-semibold text-cu-body-text">
+                  Optional
+                </span>
+              </div>
+              <p className="mt-1 text-sm text-cu-body-text">
+                What surprised you today? Something you loved? Something we
+                could do better?
+              </p>
+              <textarea
+                id="cb1-other-feedback"
+                rows={4}
+                className={`${formInputClass} mt-3`}
+                value={comments}
+                onChange={(e) => setComments(e.target.value)}
+                maxLength={1000}
+                placeholder="Share any thoughts, suggestions, or comments…"
+              />
             </div>
 
             <div className="border-t border-cu-line pt-5">
@@ -1409,19 +1420,30 @@ export default function SessionFeedback({
             </fieldset>
 
             <div className="border-t border-cu-line pt-6">
-              <Field
-                label="One last drop... (optional)"
-                hint="What surprised you today? Something you loved? Something we could do better?"
-              >
-                <textarea
-                  rows={3}
-                  className={formInputClass}
-                  value={comments}
-                  onChange={(e) => setComments(e.target.value)}
-                  maxLength={1000}
-                  placeholder="Spill the beans..."
-                />
-              </Field>
+              <div className="flex flex-wrap items-baseline justify-between gap-2">
+                <label
+                  htmlFor="gen-other-feedback"
+                  className="text-cu-h3 font-bold text-cu-emerald"
+                >
+                  5. Any other feedback?
+                </label>
+                <span className="rounded-full border border-cu-border bg-cu-panel px-2.5 py-0.5 text-xs font-semibold text-cu-body-text">
+                  Optional
+                </span>
+              </div>
+              <p className="mt-1 text-sm text-cu-body-text">
+                What surprised you today? Something you loved? Something we
+                could do better?
+              </p>
+              <textarea
+                id="gen-other-feedback"
+                rows={4}
+                className={`${formInputClass} mt-3`}
+                value={comments}
+                onChange={(e) => setComments(e.target.value)}
+                maxLength={1000}
+                placeholder="Share any thoughts, suggestions, or comments…"
+              />
             </div>
 
             <div className="border-t border-cu-line pt-5">

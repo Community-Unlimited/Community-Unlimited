@@ -17,6 +17,7 @@ const headers = [
   "Satisfaction",
   "Confidence",
   "Improvement",
+  "Other Feedback",
   "QA/Test",
   "Submitted (SGT)",
 ];
@@ -35,6 +36,7 @@ function feedbackRow(item: FeedbackQueueItem) {
     item.session_enjoyment,
     item.brewing_confidence ?? "",
     item.improvement_priority ?? "",
+    item.comments ?? "",
     item.is_test ? "Yes" : "No",
     formatSgtDateTime(item.submitted_at),
   ];
@@ -62,7 +64,12 @@ export function FeedbackDownloads({
           sheet: "Feedback",
           stickyRowsCount: 1,
           columns: headers.map((header, index) => ({
-            width: index === 2 || index === 4 ? 28 : Math.max(14, header.length + 3),
+            width:
+              index === 12
+                ? 36
+                : index === 2 || index === 4
+                  ? 28
+                  : Math.max(14, header.length + 3),
           })),
         }).toFile(filename);
       }
