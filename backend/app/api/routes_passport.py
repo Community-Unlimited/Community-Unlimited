@@ -298,7 +298,20 @@ def submit_session_feedback(
     db.refresh(record)
 
     target_label = next_step_label(next_code)
-    if record.keen_to_be_contacted:
+    if record.contact_opt_in_cb2 and record.contact_opt_in_community:
+        banner = (
+            "You're on our priority contact list for both CB2 details "
+            "and Kopinity community volunteering."
+        )
+    elif record.contact_opt_in_cb2:
+        banner = (
+            "You're on our priority list to receive CB2 (Espresso Techniques) details."
+        )
+    elif record.contact_opt_in_community:
+        banner = (
+            "We'll share flexible ways you can help your community with Kopinity."
+        )
+    elif record.keen_to_be_contacted:
         banner = (
             f"You're on the priority contact list for {target_label}! "
             "Our Kopinity team will reach out to you first when the next slots open."

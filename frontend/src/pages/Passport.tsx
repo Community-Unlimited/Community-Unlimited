@@ -11,8 +11,8 @@
  *    when a participant scans the end-of-session QR code (e.g. /feedback-CB1).
  */
 
-import { useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { useEffect, useState } from "react";
+import { useLocation, useNavigate } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import kopinityLogoWhite from "../assets/kopinity-logo-white.png";
 import {
@@ -150,12 +150,36 @@ function StampStatusPill({ stamp }: { stamp: PassportStamp }) {
   );
 }
 
+interface FeedbackSubmittedState {
+  moduleCode: string;
+  priorityBanner?: string;
+  stampAwarded?: boolean;
+  alreadySubmitted?: boolean;
+}
+
 export default function Passport() {
   const navigate = useNavigate();
+  const location = useLocation();
   const queryClient = useQueryClient();
   const [hasToken, setHasToken] = useState<boolean>(() =>
     Boolean(getPassportToken()),
   );
+  const [feedbackNotice, setFeedbackNotice] =
+    useState<FeedbackSubmittedState | null>(
+      () =>
+        ((location.state as { feedbackSubmitted?: FeedbackSubmittedState } | null)
+          ?.feedbackSubmitted ?? null),
+    );
+
+  useEffect(() => {
+    const incoming = (
+      location.state as { feedbackSubmitted?: FeedbackSubmittedState } | null
+    )?.feedbackSubmitted;
+    if (incoming) {
+      window.scrollTo({ top: 0, behavior: "auto" });
+      navigate(location.pathname, { replace: true, state: null });
+    }
+  }, [location.pathname, location.state, navigate]);
 
   // Lookup form state
   const [phone, setPhone] = useState("");
@@ -236,6 +260,7 @@ export default function Passport() {
     setPassportToken(null);
     queryClient.removeQueries({ queryKey: ["passport-me"] });
     setHasToken(false);
+    setFeedbackNotice(null);
     setError(null);
   }
 
@@ -255,6 +280,51 @@ export default function Passport() {
     return (
       <div className="space-y-6">
         {error && <Banner tone="red">{error}</Banner>}
+
+        {feedbackNotice && (
+          <section
+            role="status"
+            aria-live="polite"
+            className="rounded-2xl border border-cu-green/45 bg-cu-green-tint p-5 shadow-[0_4px_16px_rgba(23,128,79,0.12)] sm:p-6"
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-start gap-3.5">
+                <div className="flex size-11 shrink-0 items-center justify-center rounded-xl bg-cu-green text-white">
+                  <CheckCircleIcon className="size-6" />
+                </div>
+                <div>
+                  <p className="text-xs font-bold uppercase tracking-[0.06em] text-cu-green">
+                    {feedbackNotice.alreadySubmitted
+                      ? `${feedbackNotice.moduleCode} Feedback Already Recorded`
+                      : `${feedbackNotice.moduleCode} Feedback Submitted`}
+                  </p>
+                  <h2 className="mt-0.5 text-cu-h3 font-bold text-cu-ink">
+                    Thank you, {passport.preferred_name}!
+                  </h2>
+                  {feedbackNotice.stampAwarded && (
+                    <p className="mt-1 text-cu-body font-medium text-cu-ink">
+                      Your <strong>{feedbackNotice.moduleCode}</strong> stamp is
+                      now in your Kopinity Passport below.
+                    </p>
+                  )}
+                  {feedbackNotice.priorityBanner && (
+                    <p className="mt-1 text-sm leading-relaxed text-cu-body-text">
+                      {feedbackNotice.priorityBanner}
+                    </p>
+                  )}
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setFeedbackNotice(null)}
+                aria-label="Dismiss confirmation"
+                className="rounded-lg px-2 py-1 text-xs font-bold text-cu-body-text transition hover:bg-white/70 hover:text-cu-ink"
+              >
+                ✕
+              </button>
+            </div>
+          </section>
+        )}
 
         {/* Digital Passport Hero Card */}
         <section className="overflow-hidden rounded-2xl border border-cu-emerald bg-cu-emerald text-white shadow-[0_12px_32px_rgba(5,53,49,0.18)]">

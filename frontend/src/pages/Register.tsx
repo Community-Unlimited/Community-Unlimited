@@ -245,7 +245,7 @@ export default function Register() {
   const [interests, setInterests] = useState<string[]>([]);
   const [days, setDays] = useState<number[]>([]);
 
-  // Optional Campaign Attribution (Section 06)
+  // Campaign Attribution (Section 06)
   const [firstAwareness, setFirstAwareness] = useState("");
   const [firstAwarenessOther, setFirstAwarenessOther] = useState("");
   const [decisionSource, setDecisionSource] = useState("");
@@ -279,6 +279,9 @@ export default function Register() {
     }
     if (!phone.trim()) {
       return "Please enter your mobile number so we can send you session updates.";
+    }
+    if (!ageBand) {
+      return "Please select your age group so we can plan suitable sessions.";
     }
     return null;
   }
@@ -397,6 +400,18 @@ export default function Register() {
     if (err2) {
       setError(err2);
       setStep(2);
+      scrollToFormTop();
+      return;
+    }
+
+    if (!firstAwareness) {
+      setError("Please select where you first heard about KOPINITY.");
+      scrollToFormTop();
+      return;
+    }
+
+    if (!decisionSource) {
+      setError("Please select what most influenced you to sign up.");
       scrollToFormTop();
       return;
     }
@@ -757,13 +772,16 @@ export default function Register() {
             </div>
 
             <div className="grid grid-cols-1 gap-5 sm:grid-cols-2">
-              <Field label="Age group" hint="Helps us plan suitable sessions.">
+              <Field label="Age group" required hint="Helps us plan suitable sessions.">
                 <select
                   className={registerInputClass}
                   value={ageBand}
                   onChange={(e) => setAgeBand(e.target.value)}
+                  required
                 >
-                  <option value="">Prefer not to say</option>
+                  <option value="" disabled>
+                    Select an option
+                  </option>
                   <option value="<30">Below 30 (&lt;30)</option>
                   <option value="30-40">30 to 40</option>
                   <option value="40-50">40 to 50</option>
@@ -1196,16 +1214,21 @@ export default function Register() {
               <div className="grid grid-cols-1 gap-4 border-t border-cu-line pt-5 sm:grid-cols-2">
                 <div>
                   <label className="block">
-                    <span className="mb-1.5 flex flex-wrap items-center text-cu-body font-semibold text-cu-ink">
-                      Where did you first hear about KOPINITY?
-                      <OptionalBadge />
+                    <span className="mb-1.5 block text-cu-body font-semibold text-cu-ink">
+                      Where did you first hear about KOPINITY?{" "}
+                      <span className="text-cu-red" aria-label="required">
+                        *
+                      </span>
                     </span>
                     <select
                       className={registerInputClass}
                       value={firstAwareness}
                       onChange={(e) => setFirstAwareness(e.target.value)}
+                      required
                     >
-                      <option value="">Skip / prefer not to say</option>
+                      <option value="" disabled>
+                        Select an option
+                      </option>
                       {ATTRIBUTION_SOURCE_OPTIONS.map((opt) => (
                         <option key={opt.value} value={opt.value}>
                           {opt.label}
@@ -1226,16 +1249,21 @@ export default function Register() {
 
                 <div>
                   <label className="block">
-                    <span className="mb-1.5 flex flex-wrap items-center text-cu-body font-semibold text-cu-ink">
-                      What most influenced you to sign up?
-                      <OptionalBadge />
+                    <span className="mb-1.5 block text-cu-body font-semibold text-cu-ink">
+                      What most influenced you to sign up?{" "}
+                      <span className="text-cu-red" aria-label="required">
+                        *
+                      </span>
                     </span>
                     <select
                       className={registerInputClass}
                       value={decisionSource}
                       onChange={(e) => setDecisionSource(e.target.value)}
+                      required
                     >
-                      <option value="">Skip / prefer not to say</option>
+                      <option value="" disabled>
+                        Select an option
+                      </option>
                       {ATTRIBUTION_SOURCE_OPTIONS.map((opt) => (
                         <option key={opt.value} value={opt.value}>
                           {opt.label}

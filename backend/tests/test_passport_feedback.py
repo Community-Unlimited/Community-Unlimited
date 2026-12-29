@@ -639,3 +639,37 @@ def test_feedback_promotes_existing_pending_qualification_and_ignores_community(
     assert client.get(f"/api/people/{person_id}", headers=auth).json()["tier"][
         "core_completed"
     ] == ["CB1"]
+
+
+def test_inline_opt_ins_on_initial_submit_tailor_priority_banner(
+    client: TestClient, pathway
+) -> None:
+    """Submitting CB2 / Community opt-ins inline sets keen status and exact banner."""
+    cases = [
+        ("9601 0001", "601A", True, True, "both CB2 details and Kopinity community volunteering"),
+        ("9601 0002", "602B", True, False, "CB2 (Espresso Techniques) details"),
+        ("9601 0003", "603C", False, True, "help your community with Kopinity"),
+        ("9601 0004", "604D", False, False, "Every great community starts somewhere"),
+    ]
+    for phone, nric, cb2_opt, comm_opt, expected_phrase in cases:
+        reg = _register(client, name=f"User {nric}", phone=phone, nric_last4=nric)
+        res = client.post(
+            "/api/passport/feedback",
+            headers={"Authorization": f"Bearer {reg['passport_token']}"},
+            json={
+                "module_code": "CB1",
+                "session_enjoyment": "loved",
+                "brewing_confidence": "confident",
+                "improvement_priority": "just_right",
+                "wants_more_kopi": "yes" if cb2_opt else "maybe",
+                "wants_to_volunteer": "yes" if comm_opt else "maybe",
+                "contact_opt_in_cb2": cb2_opt,
+                "contact_opt_in_community": comm_opt,
+            },
+        )
+        assert res.status_code == 200, res.text
+        body = res.json()
+        assert body["feedback"]["contact_opt_in_cb2"] is cb2_opt
+        assert body["feedback"]["contact_opt_in_community"] is comm_opt
+        assert body["feedback"]["keen_to_be_contacted"] is (cb2_opt or comm_opt)
+        assert expected_phrase in body["priority_banner"]
