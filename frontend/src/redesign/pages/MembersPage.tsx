@@ -15,6 +15,7 @@ import type {
   PendingQualification,
   Person,
   PipelineSummary,
+  StaffMe,
 } from "../../api/types";
 import { OpsIcon } from "../icons";
 import {
@@ -46,6 +47,10 @@ import {
   useToast,
 } from "../utils";
 import { AddMemberSheet } from "../components/AddMemberSheet";
+import {
+  DeleteMemberSheet,
+  type DeleteMemberTarget,
+} from "../components/DeleteMemberSheet";
 
 type DirectoryView = "all" | "registrations" | "qualifications";
 type QuickFilter =
@@ -116,9 +121,21 @@ export function MembersPage({
   const includeTest = searchParams.get("test") === "1";
 
   const [addOpen, setAddOpen] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState<DeleteMemberTarget | null>(
+    null,
+  );
   const rawPage = Number(searchParams.get("page"));
   const page = Number.isSafeInteger(rawPage) && rawPage > 0 ? rawPage : 1;
   const pageSize = 25;
+
+  const meQuery = useQuery({
+    queryKey: ["auth-me"],
+    queryFn: () => get<StaffMe>("/api/auth/me"),
+    staleTime: 5 * 60_000,
+  });
+  const canDelete =
+    meQuery.data?.role === "ops_admin" ||
+    meQuery.data?.role === "data_custodian";
 
   const updateParam = (key: string, val: string | null) => {
     const next = new URLSearchParams(searchParams);
@@ -583,58 +600,82 @@ export function MembersPage({
               const waOk = hasConsent(m, "whatsapp_messaging");
 
               return (
-                <button
+                <div
                   key={m.id}
-                  type="button"
-                  onClick={() => openProfile(m.id)}
-                  className="grid grid-cols-[minmax(0,1fr)] gap-2 rounded-[14px] border border-ops-line bg-ops-panel p-3.5 text-left transition hover:border-ops-accent"
+                  className="grid grid-cols-[minmax(0,1fr)] gap-2 rounded-[14px] border border-ops-line bg-ops-panel p-3.5 transition hover:border-ops-accent"
                 >
-                  <div className="flex items-center gap-3">
-                    <div className="grid size-11 shrink-0 place-items-center rounded-[12px] bg-[#e3f2f1] text-sm font-bold text-ops-accent">
-                      {getInitials(m.preferred_name)}
-                    </div>
-                    <div className="min-w-0 flex-1">
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <span className="wrap-anywhere text-[17px] font-bold text-ops-ink">
-                          {m.preferred_name}
-                        </span>
-                        {m.is_test && <Chip tone="amber">QA Test</Chip>}
+                  <button
+                    type="button"
+                    onClick={() => openProfile(m.id)}
+                    className="grid grid-cols-[minmax(0,1fr)] gap-2 text-left"
+                  >
+                    <div className="flex items-center gap-3">
+                      <div className="grid size-11 shrink-0 place-items-center rounded-[12px] bg-[#e3f2f1] text-sm font-bold text-ops-accent">
+                        {getInitials(m.preferred_name)}
                       </div>
-                      <span className="wrap-anywhere text-xs tabular-nums text-ops-muted">
-                        {formatCuId(m.id)}
-                        {m.home_zone ? ` · ${m.home_zone}` : ""}
+                      <div className="min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="wrap-anywhere text-[17px] font-bold text-ops-ink">
+                            {m.preferred_name}
+                          </span>
+                          {m.is_test && <Chip tone="amber">QA Test</Chip>}
+                        </div>
+                        <span className="wrap-anywhere text-xs tabular-nums text-ops-muted">
+                          {formatCuId(m.id)}
+                          {m.home_zone ? ` · ${m.home_zone}` : ""}
+                        </span>
+                      </div>
+                      <span
+                        aria-hidden="true"
+                        className="text-xl leading-none text-ops-muted"
+                      >
+                        ›
                       </span>
                     </div>
-                    <span
-                      aria-hidden="true"
-                      className="text-xl leading-none text-ops-muted"
-                    >
-                      ›
-                    </span>
-                  </div>
+
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex flex-wrap gap-1.5">
+                        <RankBadge rank={m.rank} />
+                        <Chip tone={status.tone}>{status.label}</Chip>
+                        <Chip tone={waOk ? "green" : "neutral"}>
+                          {waOk ? "WA OK" : "No WA"}
+                        </Chip>
+                      </div>
+                      <span className="text-xs font-medium tabular-nums text-ops-muted">
+                        {verified} / 7 verified
+                      </span>
+                    </div>
+
+                    <ProgressBar
+                      percent={(verified / 7) * 100}
+                      label={`${m.preferred_name} training progress`}
+                    />
+                  </button>
 
                   <div className="flex items-center justify-between gap-2">
-                    <div className="flex flex-wrap gap-1.5">
-                      <RankBadge rank={m.rank} />
-                      <Chip tone={status.tone}>{status.label}</Chip>
-                      <Chip tone={waOk ? "green" : "neutral"}>
-                        {waOk ? "WA OK" : "No WA"}
-                      </Chip>
-                    </div>
-                    <span className="text-xs font-medium tabular-nums text-ops-muted">
-                      {verified} / 7 verified
+                    <span className="text-xs text-ops-muted">
+                      Next: {m.tier?.next_module ?? "Leadership / Deployment"}
                     </span>
+                    {canDelete && (
+                      <button
+                        type="button"
+                        aria-label={`Delete ${m.preferred_name}`}
+                        onClick={() =>
+                          setDeleteTarget({
+                            id: m.id,
+                            preferred_name: m.preferred_name,
+                            phone_e164: m.phone_e164,
+                            is_test: m.is_test,
+                          })
+                        }
+                        className="inline-flex min-h-[36px] items-center gap-1 rounded-lg border border-ops-line px-2.5 text-xs font-semibold text-ops-muted transition hover:border-ops-danger/40 hover:bg-ops-danger-bg hover:text-ops-danger"
+                      >
+                        <OpsIcon name="trash" className="size-3.5" />
+                        Delete
+                      </button>
+                    )}
                   </div>
-
-                  <ProgressBar
-                    percent={(verified / 7) * 100}
-                    label={`${m.preferred_name} training progress`}
-                  />
-
-                  <span className="text-xs text-ops-muted">
-                    Next: {m.tier?.next_module ?? "Leadership / Deployment"}
-                  </span>
-                </button>
+                </div>
               );
             })}
           </div>
@@ -743,6 +784,24 @@ export function MembersPage({
                           >
                             360° ›
                           </button>
+                          {canDelete && (
+                            <button
+                              type="button"
+                              aria-label={`Delete ${m.preferred_name}`}
+                              title="Delete member"
+                              onClick={() =>
+                                setDeleteTarget({
+                                  id: m.id,
+                                  preferred_name: m.preferred_name,
+                                  phone_e164: m.phone_e164,
+                                  is_test: m.is_test,
+                                })
+                              }
+                              className="inline-flex size-9 items-center justify-center rounded-lg border border-ops-line text-ops-muted transition hover:border-ops-danger/40 hover:bg-ops-danger-bg hover:text-ops-danger"
+                            >
+                              <OpsIcon name="trash" className="size-4" />
+                            </button>
+                          )}
                         </div>
                       </td>
                     </tr>
@@ -779,6 +838,10 @@ export function MembersPage({
       )}
 
       <AddMemberSheet open={addOpen} onClose={() => setAddOpen(false)} />
+      <DeleteMemberSheet
+        member={deleteTarget}
+        onClose={() => setDeleteTarget(null)}
+      />
     </div>
   );
 }

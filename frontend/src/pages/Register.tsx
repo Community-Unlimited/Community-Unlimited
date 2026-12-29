@@ -208,12 +208,14 @@ export default function Register() {
   const queryClient = useQueryClient();
   const [searchParams] = useSearchParams();
   const navState = (location.state as RegisterLocationState | null) ?? null;
+  const rawReturnTo = navState?.returnTo ?? searchParams.get("return_to");
+  const returnModule = navState?.returnModule ?? searchParams.get("module");
   const feedbackReturnTo =
-    navState?.returnTo &&
-    navState.returnTo !== "/passport" &&
-    navState.returnTo.startsWith("/") &&
-    !navState.returnTo.startsWith("//")
-      ? navState.returnTo
+    rawReturnTo &&
+    rawReturnTo !== "/passport" &&
+    rawReturnTo.startsWith("/") &&
+    !rawReturnTo.startsWith("//")
+      ? rawReturnTo
       : null;
   const formTopRef = useRef<HTMLDivElement>(null);
   const [step, setStep] = useState<StepId>(1);
@@ -547,13 +549,13 @@ export default function Register() {
             )}
 
             <div className="mt-7 flex flex-wrap items-center gap-3">
-              {navState?.returnTo && navState.returnTo !== "/passport" ? (
+              {feedbackReturnTo ? (
                 <>
                   <Link
-                    to={navState.returnTo}
+                    to={feedbackReturnTo}
                     className="tap-target inline-flex items-center justify-center gap-2 rounded-xl bg-cu-orange px-5 py-3 text-[1.0625rem] font-bold text-cu-emerald-ink shadow-[0_6px_18px_rgba(234,92,42,0.22)] transition hover:brightness-110"
                   >
-                    Continue to {navState.returnModule ?? "Session"} 2-Min Feedback
+                    Continue to {returnModule ?? "Session"} 2-Min Feedback
                     <ArrowRightIcon className="size-4" />
                   </Link>
                   <Link
@@ -681,17 +683,17 @@ export default function Register() {
       </div>
 
       <form onSubmit={submit} noValidate className="mt-5 space-y-6">
-        {navState?.fromUnregistered && (
+        {(navState?.fromUnregistered || Boolean(feedbackReturnTo)) && (
           <div
             role="status"
             className="rounded-xl border border-cu-teal-edge bg-cu-teal-tint px-4 py-3.5 text-cu-body font-semibold text-cu-teal-ink"
           >
             We didn&apos;t find your number in Kopinity yet — complete this
             quick 2-minute event registration to unlock your Passport
-            {navState.returnModule
-              ? ` and continue to ${navState.returnModule} feedback`
+            {returnModule
+              ? ` and go straight to ${returnModule} feedback`
               : ""}
-            . We&apos;ve pre-filled your mobile number and NRIC below.
+            .{navState?.prefillPhone ? " We've pre-filled your mobile number and NRIC below." : ""}
           </div>
         )}
         {error && <Banner tone="red">{error}</Banner>}
@@ -1446,10 +1448,10 @@ export default function Register() {
                 >
                   {busy
                     ? feedbackReturnTo
-                      ? `Opening ${navState?.returnModule ?? "Session"} Feedback…`
+                      ? `Opening ${returnModule ?? "Session"} Feedback…`
                       : "Sending…"
                     : feedbackReturnTo
-                      ? `Register & Go to ${navState?.returnModule ?? "Session"} Feedback`
+                      ? `Register & Go to ${returnModule ?? "Session"} Feedback`
                       : "Complete Registration"}
                 </Button>
               </div>

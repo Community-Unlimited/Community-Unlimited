@@ -48,6 +48,7 @@ import {
   useToast,
 } from "../utils";
 import { RecordContactSheet } from "../components/RecordContactSheet";
+import { DeleteMemberSheet } from "../components/DeleteMemberSheet";
 
 type ProfileTab =
   | "Overview"
@@ -96,6 +97,7 @@ export function MemberProfilePage() {
   const [overrideCode, setOverrideCode] = useState<string | null>(null);
   const [overrideReason, setOverrideReason] = useState("");
   const [notesDraft, setNotesDraft] = useState<string | null>(null);
+  const [deleteOpen, setDeleteOpen] = useState(false);
 
   const meQuery = useQuery({
     queryKey: ["auth-me"],
@@ -103,6 +105,9 @@ export function MemberProfilePage() {
     staleTime: 5 * 60_000,
   });
   const isAdmin = meQuery.data?.role === "ops_admin";
+  const canDelete =
+    meQuery.data?.role === "ops_admin" ||
+    meQuery.data?.role === "data_custodian";
 
   const profileQuery = useQuery({
     queryKey: ["member-360", numericId],
@@ -912,6 +917,26 @@ export function MemberProfilePage() {
                 </OpsButton>
               </div>
             </SurfaceCard>
+
+            {canDelete && (
+              <SurfaceCard className="grid gap-2.5 border-ops-danger/30">
+                <SectionHead title="Delete member" />
+                <p className="text-xs leading-relaxed text-ops-muted">
+                  Permanently remove this member record along with their
+                  qualifications, session enrolments, feedback, and contact
+                  history. This cannot be undone.
+                </p>
+                <div className="flex justify-end pt-1">
+                  <OpsButton
+                    variant="danger"
+                    onClick={() => setDeleteOpen(true)}
+                  >
+                    <OpsIcon name="trash" className="size-4" />
+                    Delete member
+                  </OpsButton>
+                </div>
+              </SurfaceCard>
+            )}
           </div>
 
           <SurfaceCard className="grid content-start gap-3">
@@ -1013,6 +1038,24 @@ export function MemberProfilePage() {
           </div>
         </form>
       </ResponsiveSheet>
+
+      {/* Delete Member Sheet */}
+      <DeleteMemberSheet
+        member={
+          deleteOpen
+            ? {
+                id: p.id,
+                preferred_name: p.preferred_name,
+                phone_e164: p.phone_e164,
+                is_test: p.is_test,
+              }
+            : null
+        }
+        onClose={() => setDeleteOpen(false)}
+        onDeleted={() =>
+          navigate(returnTo ?? "/kopinity/members", { replace: true })
+        }
+      />
 
       {/* Audited Qualification Override Sheet */}
       <ResponsiveSheet

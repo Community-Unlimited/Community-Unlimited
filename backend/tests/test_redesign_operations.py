@@ -630,3 +630,224 @@ def test_member_rank_defaults_admin_only_and_bulk(
         headers=auth,
     ).json()
     assert len(logs) >= 2
+
+
+def test_delete_person_permissions_cascade_and_audit(
+    client: TestClient, auth: dict[str, str], db: Session, pathway
+):
+    from sqlalchemy import select
+    from app.models import (
+        ActionTask,
+        ContactLog,
+        Enrollment,
+        InboundMessage,
+        OutboundMessage,
+        Qualification,
+        SessionFeedback,
+    )
+
+    custodian = StaffUser(
+        email="custodian@test.local",
+        full_name="Data Custodian",
+        password_hash=hash_password("custodian-pass"),
+        role="data_custodian",
+    )
+    coord = StaffUser(
+        email="coord-del@test.local",
+        full_name="Coord Viewer",
+        password_hash=hash_password("coord-pass"),
+        role="precinct_coordinator",
+    )
+    db.add_all([custodian, coord])
+    db.commit()
+
+    custodian_token = client.post(
+        "/api/auth/login",
+        json={"email": "custodian@test.local", "password": "custodian-pass"},
+    ).json()["access_token"]
+    custodian_auth = {"Authorization": f"Bearer {custodian_token}"}
+
+    coord_token = client.post(
+        "/api/auth/login",
+        json={"email": "coord-del@test.local", "password": "coord-pass"},
+    ).json()["access_token"]
+    coord_auth = {"Authorization": f"Bearer {coord_token}"}
+
+    # Register two members (one will be mentor of the other)
+    mentor_reg = client.post(
+        "/api/register",
+        json={
+            "preferred_name": "Delete Target",
+            "phone": "93112233",
+            "nric_last4": "321B",
+            "consent_participation": True,
+            "consent_health_safety": True,
+            "consent_whatsapp": True,
+            "interests": ["coffee"],
+        },
+    )
+    assert mentor_reg.status_code == 200, mentor_reg.text
+    p1 = mentor_reg.json()["person"]["id"]
+    p1_passport_token = mentor_reg.json()["passport_token"]
+
+    p2 = _register_person(client, name="Mentee Kept", phone="93112244", nric="654C")
+    mentee = db.get(Person, p2)
+    assert mentee is not None
+    mentee.mentor_id = p1
+    db.commit()
+
+    # Attach session enrollment, feedback (awards CB1 qualification), contact log,
+    # outbound/inbound messages, and an active action task to p1
+    ev = client.post(
+        "/api/events",
+        headers=auth,
+        json={
+            "kind": "training",
+            "module_code": "CB1",
+            "title": "CB1 Deletion Test Session",
+            "venue": "Boon Lay CC",
+            "starts_at": (datetime.now(timezone.utc) + timedelta(days=2)).isoformat(),
+            "ends_at": (
+                datetime.now(timezone.utc) + timedelta(days=2, hours=2)
+            ).isoformat(),
+            "capacity": 10,
+        },
+    )
+    assert ev.status_code == 201, ev.text
+    event_id = ev.json()["id"]
+
+    assert (
+        client.post(
+            f"/api/events/{event_id}/enroll", headers=auth, json={"person_id": p1}
+        ).status_code
+        == 200
+    )
+    fb_resp = client.post(
+        "/api/passport/feedback",
+        headers={"Authorization": f"Bearer {p1_passport_token}"},
+        json={
+            "module_code": "CB1",
+            "event_id": event_id,
+            "session_enjoyment": "loved",
+            "brewing_confidence": "confident",
+            "improvement_priority": "just_right",
+            "wants_more_kopi": "yes",
+            "wants_to_volunteer": "yes",
+            "contact_opt_in_cb2": True,
+            "contact_opt_in_community": True,
+        },
+    )
+    assert fb_resp.status_code == 200, fb_resp.text
+
+    assert (
+        client.post(
+            f"/api/people/{p1}/contacts",
+            headers=auth,
+            json={
+                "channel": "whatsapp",
+                "purpose": "cb2_followup",
+                "outcome": "reached",
+                "notes": "Confirmed interest",
+            },
+        ).status_code
+        == 201
+    )
+
+    task_resp = client.post(
+        "/api/tasks",
+        headers=auth,
+        json={
+            "workspace": "kopinity",
+            "task_type": "feedback_followup",
+            "title": "Follow up Delete Target",
+            "priority": "high",
+            "person_id": p1,
+        },
+    )
+    assert task_resp.status_code == 201, task_resp.text
+    task_id = task_resp.json()["id"]
+
+    db.add(
+        OutboundMessage(
+            person_id=p1,
+            event_id=event_id,
+            kind="event_invite",
+            dedupe_key=f"test:delete:{p1}",
+            status="sent",
+            to_wa_id="6593112233",
+            payload={"body": "hi"},
+        )
+    )
+    inbound = InboundMessage(
+        provider_message_id=f"wamid.delete.{p1}",
+        person_id=p1,
+        from_wa_id="6593112233",
+        kind="text",
+        text_body="hello",
+        provider_timestamp=datetime.now(timezone.utc),
+    )
+    db.add(inbound)
+    db.commit()
+    inbound_id = inbound.id
+
+    # Coordinators cannot delete members
+    assert client.delete(f"/api/people/{p1}", headers=coord_auth).status_code == 403
+
+    # Missing person returns 404
+    assert client.delete("/api/people/999999", headers=auth).status_code == 404
+
+    # ops_admin can delete p1 cleanly
+    del_resp = client.delete(f"/api/people/{p1}", headers=auth)
+    assert del_resp.status_code == 204, del_resp.text
+
+    # Member and cascaded rows are gone
+    assert client.get(f"/api/people/{p1}", headers=auth).status_code == 404
+    assert (
+        db.scalars(select(Enrollment).where(Enrollment.person_id == p1)).all() == []
+    )
+    assert (
+        db.scalars(select(Qualification).where(Qualification.person_id == p1)).all()
+        == []
+    )
+    assert (
+        db.scalars(select(SessionFeedback).where(SessionFeedback.person_id == p1)).all()
+        == []
+    )
+    assert (
+        db.scalars(select(ContactLog).where(ContactLog.person_id == p1)).all() == []
+    )
+    assert (
+        db.scalars(select(OutboundMessage).where(OutboundMessage.person_id == p1)).all()
+        == []
+    )
+
+    # Related mentee, inbound message, and action task are detached / cancelled
+    db.expire_all()
+    mentee_after = db.get(Person, p2)
+    assert mentee_after is not None and mentee_after.mentor_id is None
+    inbound_after = db.get(InboundMessage, inbound_id)
+    assert inbound_after is not None and inbound_after.person_id is None
+    task_after = db.get(ActionTask, task_id)
+    assert task_after is not None
+    assert task_after.person_id is None
+    assert task_after.status == "cancelled"
+    assert task_after.active_dedupe_key is None
+
+    # Old passport token for deleted member is rejected
+    assert (
+        client.get(
+            "/api/passport/me",
+            headers={"Authorization": f"Bearer {p1_passport_token}"},
+        ).status_code
+        == 401
+    )
+
+    # Audit log recorded the deletion
+    del_logs = client.get(
+        "/api/admin/audit-logs?entity_type=person&action=person.deleted",
+        headers=auth,
+    ).json()
+    assert any(ev["entity_id"] == p1 for ev in del_logs)
+
+    # data_custodian can also delete p2
+    assert client.delete(f"/api/people/{p2}", headers=custodian_auth).status_code == 204

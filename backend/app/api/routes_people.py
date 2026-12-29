@@ -4,20 +4,23 @@ from __future__ import annotations
 
 from typing import Literal
 
-from fastapi import APIRouter, HTTPException, Query, status
-from sqlalchemy import desc, or_, select
+from fastapi import APIRouter, HTTPException, Query, Response, status
+from sqlalchemy import delete, desc, or_, select, update
 from sqlalchemy.orm import selectinload
 
 from app.api.routes_public import create_person
 from app.api.routes_tasks import lock_task, serialize_task
 from app.deps import CurrentStaff, DbSession
 from app.models import (
+    ACTIVE_TASK_STATUSES,
     MEMBER_RANKS,
     ActionTask,
     AuditEvent,
     ContactLog,
+    DeploymentAssignment,
     Enrollment,
     EventAcknowledgment,
+    InboundMessage,
     Module,
     OutboundMessage,
     Pathway,
@@ -68,6 +71,7 @@ _EDIT_ROLES = {
 }
 
 _RANK_ADMIN_ROLES = {"ops_admin"}
+_DELETE_ROLES = {"ops_admin", "data_custodian"}
 
 _RANK_LABELS: dict[str, str] = {
     "none": "Nothing",
@@ -481,6 +485,94 @@ def update_person(
         db.refresh(person)
 
     return _serialize_person_detail(db, person)
+
+
+@router.delete("/{person_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_person(
+    person_id: int,
+    db: DbSession,
+    user: CurrentStaff,
+) -> Response:
+    """Permanently delete a member record and cascaded history (admin / data custodian only)."""
+    if user.role not in _DELETE_ROLES:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Only administrators and data custodians can delete member records.",
+        )
+
+    person = db.get(Person, person_id)
+    if person is None:
+        raise HTTPException(status_code=404, detail="person not found")
+
+    member_code = format_member_code(person.id)
+    preferred_name = person.preferred_name
+    rank = person.rank
+    is_test = person.is_test
+    now = utcnow()
+
+    # Cancel still-active Action Queue tasks for this member and detach historical tasks
+    # so deleted members never leave orphaned open follow-up items behind.
+    db.execute(
+        update(ActionTask)
+        .where(
+            ActionTask.person_id == person.id,
+            ActionTask.status.in_(ACTIVE_TASK_STATUSES),
+        )
+        .values(
+            status="cancelled",
+            active_dedupe_key=None,
+            person_id=None,
+            resolution_note=f"Cancelled automatically when member {member_code} was deleted.",
+            last_action_by_id=user.id,
+            last_action_at=now,
+            updated_at=now,
+        )
+    )
+    db.execute(
+        update(ActionTask)
+        .where(ActionTask.person_id == person.id)
+        .values(person_id=None)
+    )
+
+    # Detach self-referencing mentor links and inbound webhook logs cleanly
+    db.execute(
+        update(Person).where(Person.mentor_id == person.id).values(mentor_id=None)
+    )
+    db.execute(
+        update(InboundMessage)
+        .where(InboundMessage.person_id == person.id)
+        .values(person_id=None)
+    )
+
+    # Explicitly remove child tables without ORM back-populates on Person
+    db.execute(delete(ContactLog).where(ContactLog.person_id == person.id))
+    db.execute(delete(OutboundMessage).where(OutboundMessage.person_id == person.id))
+    db.execute(
+        delete(EventAcknowledgment).where(EventAcknowledgment.person_id == person.id)
+    )
+    db.execute(
+        delete(DeploymentAssignment).where(
+            DeploymentAssignment.person_id == person.id
+        )
+    )
+
+    db.delete(person)
+    audit.record(
+        db,
+        action="person.deleted",
+        entity_type="person",
+        entity_id=person_id,
+        actor=user,
+        summary=f"deleted member {member_code} ({preferred_name})",
+        detail={
+            "member_code": member_code,
+            "preferred_name": preferred_name,
+            "rank": rank,
+            "is_test": is_test,
+        },
+    )
+    db.commit()
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 @router.patch("/{person_id}/rank", response_model=PersonDetailOut)

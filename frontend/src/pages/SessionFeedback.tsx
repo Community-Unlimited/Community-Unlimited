@@ -443,12 +443,17 @@ export default function SessionFeedback({
       setNricLast4("");
     } catch (err) {
       if (err instanceof ApiError && err.status === 404) {
-        navigate("/register", {
+        const returnTo = `${location.pathname}${location.search}`;
+        const qs = new URLSearchParams({
+          return_to: returnTo,
+          module: moduleCode,
+        });
+        navigate(`/register?${qs.toString()}`, {
           state: {
             prefillPhone: phone.trim(),
             prefillNric: cleanedNric,
             fromUnregistered: true,
-            returnTo: `${location.pathname}${location.search}`,
+            returnTo,
             returnModule: moduleCode,
           },
         });
