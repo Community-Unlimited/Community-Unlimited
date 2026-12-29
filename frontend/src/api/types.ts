@@ -1,18 +1,26 @@
 export type Severity = "red" | "amber" | "green";
 
-export type MemberRank = "none" | "green" | "white" | "gold" | "black";
+export type MemberBadge =
+  | "white"
+  | "green"
+  | "gold"
+  | "platinum"
+  | "black"
+  | "purple";
 
-export interface BulkRankUpdateItemResult {
+export type MemberRank = MemberBadge;
+
+export interface BulkBadgeUpdateItemResult {
   person_id: number;
   ok: boolean;
-  rank: MemberRank | null;
+  rank: MemberBadge | null;
   detail: string;
 }
 
-export interface BulkRankUpdateResult {
+export interface BulkBadgeUpdateResult {
   succeeded: number;
   failed: number;
-  results: BulkRankUpdateItemResult[];
+  results: BulkBadgeUpdateItemResult[];
 }
 
 export interface Tier {
@@ -432,7 +440,8 @@ export interface Asset {
 export interface PipelineSummary {
   registered: number;
   by_module: Record<string, number>;
-  by_rank?: Record<MemberRank, number>;
+  by_rank?: Record<MemberBadge, number>;
+  by_badge?: Record<MemberBadge, number>;
   deployable: number;
   missing_exactly_one_module: {
     person_id: number;

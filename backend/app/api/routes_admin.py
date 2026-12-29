@@ -110,12 +110,13 @@ def global_search(
     if numeric_id is not None:
         conds.append(Person.id == numeric_id)
 
-    rank_labels = {
-        "none": "Nothing",
-        "green": "Green",
+    badge_labels = {
         "white": "White",
+        "green": "Emerald Green",
         "gold": "Gold",
+        "platinum": "Platinum",
         "black": "Black",
+        "purple": "Royal Purple",
     }
     for p in db.scalars(person_stmt.where(or_(*conds)).limit(8)):
         hits.append(
@@ -124,7 +125,7 @@ def global_search(
                 id=p.id,
                 title=p.preferred_name,
                 subtitle=f"{format_member_code(p.id)} · {p.home_precinct or p.home_zone or p.status}",
-                badge="Test" if p.is_test else f"{rank_labels.get(p.rank, p.rank)} rank",
+                badge="Test" if p.is_test else f"{badge_labels.get(p.rank, p.rank)} badge",
                 path=f"/kopinity/members/{p.id}",
             )
         )

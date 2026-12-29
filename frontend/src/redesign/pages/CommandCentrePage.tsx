@@ -81,9 +81,9 @@ function findingDestination(code: string): {
       };
     default:
       return {
-        path: "/kopinity/ranks",
-        cta: "Manage ranks",
-        icon: "award",
+        path: "/kopinity/badges",
+        cta: "Manage badges",
+        icon: "cup",
       };
   }
 }
@@ -136,10 +136,14 @@ export function CommandCentrePage() {
   }
 
   const h = launch.data.headline;
-  const byRank = pipeline.data?.by_rank;
-  const promotedRankCount =
-    (byRank?.white ?? 0) + (byRank?.gold ?? 0) + (byRank?.black ?? 0);
-  const greenRankCount = byRank?.green ?? 0;
+  const byBadge = pipeline.data?.by_badge ?? pipeline.data?.by_rank;
+  const leadershipBadgeCount =
+    (byBadge?.green ?? 0) +
+    (byBadge?.gold ?? 0) +
+    (byBadge?.platinum ?? 0) +
+    (byBadge?.black ?? 0);
+  const vvipBadgeCount = byBadge?.purple ?? 0;
+  const whiteBadgeCount = byBadge?.white ?? 0;
   const keenCount = feedback.data?.summary.keen_count ?? 0;
   const requiredSeats = h.learner_seats_total + h.learner_seat_gap;
   const capacityPct =
@@ -219,14 +223,20 @@ export function CommandCentrePage() {
             onClick={() => navigate("/kopinity/events?tab=planner")}
           />
           <MetricTile
-            label="Member ranks"
-            value={pipeline.isSuccess ? `${promotedRankCount} White+` : "—"}
+            label="Recognition badges"
+            value={
+              pipeline.isSuccess
+                ? `${leadershipBadgeCount + vvipBadgeCount} Awarded`
+                : "—"
+            }
             detail={
               pipeline.isSuccess
-                ? `${greenRankCount} Green · Admin promotions`
-                : "Rank distribution"
+                ? `${whiteBadgeCount} White (default) · ${leadershipBadgeCount} leadership${
+                    vvipBadgeCount > 0 ? ` · ${vvipBadgeCount} VVIP` : ""
+                  }`
+                : "Recognition Cup badges"
             }
-            onClick={() => navigate("/kopinity/ranks")}
+            onClick={() => navigate("/kopinity/badges")}
           />
           <MetricTile
             label="Contact opt-ins"
@@ -255,10 +265,10 @@ export function CommandCentrePage() {
             action={
               <button
                 type="button"
-                onClick={() => navigate("/kopinity/ranks")}
+                onClick={() => navigate("/kopinity/badges")}
                 className="min-h-[40px] px-1 text-sm font-semibold text-ops-accent hover:underline"
               >
-                Manage ranks ›
+                Manage badges ›
               </button>
             }
           />

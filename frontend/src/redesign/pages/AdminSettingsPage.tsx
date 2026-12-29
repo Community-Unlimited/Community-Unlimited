@@ -139,8 +139,8 @@ export function AdminSettingsPage({
               <p className="text-xs text-ops-muted">
                 All role checks are enforced server-side against staff account
                 role codes. Only <code>ops_admin</code> accounts can assign or
-                promote member ranks; partner accounts have read-only access and
-                no access to audit logs.
+                update member recognition badges; partner accounts have
+                read-only access and no access to audit logs.
               </p>
             </SurfaceCard>
           </div>

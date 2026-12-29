@@ -11,7 +11,7 @@ import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { get, post } from "../../api/client";
 import type {
-  MemberRank,
+  MemberBadge,
   PendingQualification,
   Person,
   PipelineSummary,
@@ -29,13 +29,13 @@ import {
   ProgressBar,
 } from "../primitives";
 import {
-  compareRanks,
-  getRankMeta,
-  MEMBER_RANKS,
-  normalizeRank,
-  RANK_META,
-} from "../rankConfig";
-import { RankBadge } from "../ranks";
+  BADGE_META,
+  compareBadges,
+  getBadgeMeta,
+  MEMBER_BADGES,
+  normalizeBadge,
+} from "../badgeConfig";
+import { MemberBadgePill } from "../badges";
 import {
   csvCell,
   formatCuId,
@@ -109,11 +109,11 @@ export function MembersPage({
       : defaultView;
   const quickFilter =
     (searchParams.get("tab") as QuickFilter) || "all";
-  const rankParam = searchParams.get("rank") || "";
-  const rankFilter: MemberRank | "" = MEMBER_RANKS.includes(
-    rankParam as MemberRank,
+  const badgeParam = searchParams.get("badge") || searchParams.get("rank") || "";
+  const badgeFilter: MemberBadge | "" = MEMBER_BADGES.includes(
+    badgeParam as MemberBadge,
   )
-    ? (rankParam as MemberRank)
+    ? (badgeParam as MemberBadge)
     : "";
   const missingModule = searchParams.get("missing") || "";
   const queryText = searchParams.get("q") || "";
@@ -261,7 +261,7 @@ export function MembersPage({
         !(p.assisted_registration || p.registration_source === "assisted")
       )
         return false;
-      if (rankFilter && normalizeRank(p.rank) !== rankFilter) return false;
+      if (badgeFilter && normalizeBadge(p.rank) !== badgeFilter) return false;
 
       if (!q) return true;
       const haystack = [
@@ -273,7 +273,7 @@ export function MembersPage({
         p.home_zone,
         p.home_precinct,
         p.tier?.tier_label,
-        getRankMeta(p.rank).label,
+        getBadgeMeta(p.rank).label,
       ]
         .filter(Boolean)
         .join(" ")
@@ -284,9 +284,9 @@ export function MembersPage({
     const sorted = [...list];
     if (sortBy === "name") {
       sorted.sort((a, b) => a.preferred_name.localeCompare(b.preferred_name));
-    } else if (sortBy === "rank") {
+    } else if (sortBy === "badge" || sortBy === "rank") {
       sorted.sort((a, b) => {
-        const diff = compareRanks(b.rank, a.rank);
+        const diff = compareBadges(b.rank, a.rank);
         return diff !== 0
           ? diff
           : a.preferred_name.localeCompare(b.preferred_name);
@@ -305,7 +305,7 @@ export function MembersPage({
       );
     }
     return sorted;
-  }, [people, pendingByPerson, quickFilter, rankFilter, queryText, sortBy]);
+  }, [people, pendingByPerson, quickFilter, badgeFilter, queryText, sortBy]);
 
   const totalPages = Math.max(1, Math.ceil(filtered.length / pageSize));
   const currentPage = Math.min(page, totalPages);
@@ -318,7 +318,7 @@ export function MembersPage({
     const headers = [
       "Member ID",
       "Preferred Name",
-      "Rank",
+      "Badge",
       "Status",
       "Tier",
       "Verified Modules",
@@ -333,7 +333,7 @@ export function MembersPage({
         [
           formatCuId(p.id),
           p.preferred_name,
-          getRankMeta(p.rank).label,
+          getBadgeMeta(p.rank).label,
           p.status,
           p.tier?.tier_label ?? "Registered",
           `${getVerifiedCount(p)} / 7`,
@@ -532,15 +532,22 @@ export function MembersPage({
         </div>
         <div className="flex flex-wrap gap-2 sm:col-span-5 lg:col-span-6 lg:justify-end">
           <select
-            aria-label="Filter by rank"
-            className={`${opsInputClass} max-w-[155px]`}
-            value={rankFilter}
-            onChange={(e) => updateParam("rank", e.target.value || null)}
+            aria-label="Filter by badge"
+            className={`${opsInputClass} max-w-[165px]`}
+            value={badgeFilter}
+            onChange={(e) => {
+              const next = new URLSearchParams(searchParams);
+              next.delete("rank");
+              if (!e.target.value) next.delete("badge");
+              else next.set("badge", e.target.value);
+              next.delete("page");
+              setSearchParams(next, { replace: true });
+            }}
           >
-            <option value="">All ranks</option>
-            {MEMBER_RANKS.map((r) => (
-              <option key={r} value={r}>
-                {RANK_META[r].label}
+            <option value="">All badges</option>
+            {MEMBER_BADGES.map((b) => (
+              <option key={b} value={b}>
+                {BADGE_META[b].shortLabel}
               </option>
             ))}
           </select>
@@ -551,12 +558,12 @@ export function MembersPage({
             onChange={(e) => updateParam("sort", e.target.value)}
           >
             <option value="newest">Newest first</option>
-            <option value="rank">Rank (high → low)</option>
+            <option value="badge">Badge (high → low)</option>
             <option value="name">Name (A–Z)</option>
             <option value="most_qualified">Most qualified</option>
             <option value="oldest">Oldest first</option>
           </select>
-          {(queryText || quickFilter !== "all" || missingModule || rankFilter) && (
+          {(queryText || quickFilter !== "all" || missingModule || badgeFilter) && (
             <OpsButton
               variant="secondary"
               onClick={() => setSearchParams(view === defaultView ? {} : { view }, { replace: true })}
@@ -635,7 +642,7 @@ export function MembersPage({
 
                     <div className="flex items-center justify-between gap-2">
                       <div className="flex flex-wrap gap-1.5">
-                        <RankBadge rank={m.rank} />
+                        <MemberBadgePill badge={m.rank} />
                         <Chip tone={status.tone}>{status.label}</Chip>
                         <Chip tone={waOk ? "green" : "neutral"}>
                           {waOk ? "WA OK" : "No WA"}
@@ -687,7 +694,7 @@ export function MembersPage({
                 <tr className="border-b border-ops-line bg-[#f8fbfb] text-xs font-semibold uppercase tracking-wider text-ops-muted">
                   <th className="px-4 py-3">Member</th>
                   <th className="px-3 py-3">ID</th>
-                  <th className="px-3 py-3">Rank</th>
+                  <th className="px-3 py-3">Badge</th>
                   <th className="px-3 py-3">Status</th>
                   <th className="px-3 py-3">Training (CB1–CB7)</th>
                   <th className="px-3 py-3">Next step</th>
@@ -731,7 +738,7 @@ export function MembersPage({
                         {formatCuId(m.id)}
                       </td>
                       <td className="px-3 py-3">
-                        <RankBadge rank={m.rank} />
+                        <MemberBadgePill badge={m.rank} />
                       </td>
                       <td className="px-3 py-3">
                         <Chip tone={status.tone}>{status.label}</Chip>

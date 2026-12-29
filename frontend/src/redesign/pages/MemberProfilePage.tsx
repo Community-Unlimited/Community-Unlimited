@@ -14,7 +14,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { get, patch, post } from "../../api/client";
 import type {
   Member360,
-  MemberRank,
+  MemberBadge,
   Person,
   ScheduledEvent,
   StaffMe,
@@ -33,13 +33,13 @@ import {
   SurfaceCard,
 } from "../primitives";
 import {
-  getNextRank,
-  getRankMeta,
-  MEMBER_RANKS,
-  normalizeRank,
-  RANK_META,
-} from "../rankConfig";
-import { RankBadge, RankLadderPicker } from "../ranks";
+  BADGE_META,
+  getBadgeMeta,
+  getNextOperationalBadge,
+  MEMBER_BADGES,
+  normalizeBadge,
+} from "../badgeConfig";
+import { BadgeLadderPicker, MemberBadgePill } from "../badges";
 import {
   formatSgtDateTime,
   formatSgtShortDate,
@@ -176,13 +176,13 @@ export function MemberProfilePage() {
     onError: (err) => announce((err as Error).message, "danger"),
   });
 
-  const rankMutation = useMutation({
-    mutationFn: (rank: MemberRank) =>
-      patch<Person>(`/api/people/${numericId}/rank`, { rank }),
+  const badgeMutation = useMutation({
+    mutationFn: (badge: MemberBadge) =>
+      patch<Person>(`/api/people/${numericId}/badge`, { rank: badge }),
     onSuccess: (updated) => {
       invalidateAll();
       announce(
-        `${updated.preferred_name} is now ${getRankMeta(updated.rank).label} rank.`,
+        `${updated.preferred_name} awarded ${getBadgeMeta(updated.rank).shortLabel} badge.`,
       );
     },
     onError: (err) => announce((err as Error).message, "danger"),
@@ -257,7 +257,7 @@ export function MemberProfilePage() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <RankBadge rank={p.rank} size="md" />
+          <MemberBadgePill badge={p.rank} size="md" />
           <Chip tone={p.tier?.deployable ? "green" : "teal"}>
             {p.tier?.deployable ? "Deployment-ready" : `${verifiedCount} / 7 verified`}
           </Chip>
@@ -346,18 +346,21 @@ export function MemberProfilePage() {
               </div>
             </SurfaceCard>
 
-            {/* Member Rank Card (Nothing -> Green -> White -> Gold -> Black) */}
+            {/* KOPINITY Recognition Badge Card */}
             <SurfaceCard className="grid gap-3">
               <SectionHead
-                title="Member rank"
-                action={<RankBadge rank={p.rank} size="md" />}
+                title="Recognition badge"
+                action={<MemberBadgePill badge={p.rank} size="md" />}
               />
-              <RankLadderPicker
-                value={normalizeRank(p.rank)}
-                disabled={!isAdmin || rankMutation.isPending}
+              <p className="text-xs text-ops-muted">
+                {getBadgeMeta(p.rank).description}
+              </p>
+              <BadgeLadderPicker
+                value={normalizeBadge(p.rank)}
+                disabled={!isAdmin || badgeMutation.isPending}
                 onChange={(next) => {
-                  if (next !== normalizeRank(p.rank)) {
-                    rankMutation.mutate(next);
+                  if (next !== normalizeBadge(p.rank)) {
+                    badgeMutation.mutate(next);
                   }
                 }}
               />
@@ -369,24 +372,24 @@ export function MemberProfilePage() {
                           ? ` by ${p.rank_updated_by_name}`
                           : ""
                       }`
-                    : "Starting rank (Green) · Promotions are admin-only"}
+                    : "Default: White — Community Cup · Badge updates are admin-only"}
                 </span>
                 {isAdmin && (() => {
-                  const next = getNextRank(p.rank);
+                  const next = getNextOperationalBadge(p.rank);
                   return (
                     <div className="flex items-center gap-2">
                       <select
-                        aria-label={`Assign rank for ${p.preferred_name}`}
-                        className={`${opsInputClass} !min-h-[36px] !w-[116px] !py-1 text-xs`}
-                        value={normalizeRank(p.rank)}
-                        disabled={rankMutation.isPending}
+                        aria-label={`Assign badge for ${p.preferred_name}`}
+                        className={`${opsInputClass} !min-h-[36px] !w-[138px] !py-1 text-xs`}
+                        value={normalizeBadge(p.rank)}
+                        disabled={badgeMutation.isPending}
                         onChange={(e) =>
-                          rankMutation.mutate(e.target.value as MemberRank)
+                          badgeMutation.mutate(e.target.value as MemberBadge)
                         }
                       >
-                        {MEMBER_RANKS.map((r) => (
-                          <option key={r} value={r}>
-                            {RANK_META[r].label}
+                        {MEMBER_BADGES.map((b) => (
+                          <option key={b} value={b}>
+                            {BADGE_META[b].shortLabel}
                           </option>
                         ))}
                       </select>
@@ -394,10 +397,10 @@ export function MemberProfilePage() {
                         <OpsButton
                           variant="primary"
                           className="!min-h-[36px] !py-1 text-xs"
-                          disabled={rankMutation.isPending}
-                          onClick={() => rankMutation.mutate(next)}
+                          disabled={badgeMutation.isPending}
+                          onClick={() => badgeMutation.mutate(next)}
                         >
-                          Promote → {RANK_META[next].label}
+                          Promote → {BADGE_META[next].shortLabel}
                         </OpsButton>
                       )}
                     </div>

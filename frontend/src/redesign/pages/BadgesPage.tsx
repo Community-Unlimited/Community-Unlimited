@@ -1,10 +1,12 @@
 /**
- * Member Rank Management (/kopinity/ranks).
+ * KOPINITY Recognition Badges (/kopinity/badges).
  *
- * Replaces the Action Queue as the dedicated operational progression screen.
- * Rank ladder (low -> high): Nothing -> Green -> White -> Gold -> Black.
- * Everyone starts at Green on registration; only ops_admin accounts can assign
- * or promote ranks, and every change is written to Audit Logs.
+ * Recognition Cup Colours:
+ *   White — Community Cup (default) -> Emerald Green -> Gold -> Platinum -> Black
+ *   plus Royal Purple (VVIPs — honorary recognition, outside the operational hierarchy).
+ *
+ * Everyone starts on White; badge assignments and promotions are admin-only
+ * and written to Audit Logs. Colours signify responsibility, not superiority.
  */
 
 import { useMemo, useState } from "react";
@@ -12,11 +14,12 @@ import { useNavigate, useSearchParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { get, patch, post } from "../../api/client";
 import type {
-  BulkRankUpdateResult,
-  MemberRank,
+  BulkBadgeUpdateResult,
+  MemberBadge,
   Person,
   StaffMe,
 } from "../../api/types";
+import kopinityLogo from "../../assets/kopinity-logo.png";
 import {
   Chip,
   EmptyState,
@@ -30,14 +33,14 @@ import {
   SurfaceCard,
 } from "../primitives";
 import {
-  compareRanks,
-  getNextRank,
-  getRankMeta,
-  MEMBER_RANKS,
-  normalizeRank,
-  RANK_META,
-} from "../rankConfig";
-import { RankBadge, RankLadderPicker } from "../ranks";
+  BADGE_META,
+  compareBadges,
+  getBadgeMeta,
+  getNextOperationalBadge,
+  MEMBER_BADGES,
+  normalizeBadge,
+} from "../badgeConfig";
+import { BadgeLadderPicker, CupBadgeTile, MemberBadgePill } from "../badges";
 import {
   formatCuId,
   formatSgtDateTime,
@@ -48,8 +51,8 @@ import {
 } from "../utils";
 
 type SortMode =
-  | "rank_desc"
-  | "rank_asc"
+  | "badge_desc"
+  | "badge_asc"
   | "name"
   | "recently_updated"
   | "newest";
@@ -62,31 +65,32 @@ function getVerifiedCount(person: Person): number {
   ]).size;
 }
 
-export function RanksPage() {
+export function BadgesPage() {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const { announce } = useToast();
   const [searchParams, setSearchParams] = useSearchParams();
 
-  const rankParam = searchParams.get("rank") ?? "";
-  const rankFilter: MemberRank | "" = MEMBER_RANKS.includes(
-    rankParam as MemberRank,
+  const badgeParam =
+    searchParams.get("badge") ?? searchParams.get("rank") ?? "";
+  const badgeFilter: MemberBadge | "" = MEMBER_BADGES.includes(
+    badgeParam as MemberBadge,
   )
-    ? (rankParam as MemberRank)
+    ? (badgeParam as MemberBadge)
     : "";
   const includeTest = searchParams.get("test") === "1";
 
   const [search, setSearch] = useState("");
-  const [sortBy, setSortBy] = useState<SortMode>("rank_desc");
+  const [sortBy, setSortBy] = useState<SortMode>("badge_desc");
   const [selectedIds, setSelectedIds] = useState<number[]>([]);
-  const [bulkRank, setBulkRank] = useState<MemberRank>("white");
+  const [bulkBadge, setBulkBadge] = useState<MemberBadge>("green");
   const [bulkNote, setBulkNote] = useState("");
-  const [bulkReport, setBulkReport] = useState<BulkRankUpdateResult | null>(
+  const [bulkReport, setBulkReport] = useState<BulkBadgeUpdateResult | null>(
     null,
   );
 
   const [activePersonId, setActivePersonId] = useState<number | null>(null);
-  const [draftRank, setDraftRank] = useState<MemberRank | null>(null);
+  const [draftBadge, setDraftBadge] = useState<MemberBadge | null>(null);
   const [draftNote, setDraftNote] = useState("");
 
   const meQuery = useQuery({
@@ -98,7 +102,7 @@ export function RanksPage() {
   const isAdmin = meQuery.data?.role === "ops_admin";
 
   const peopleQuery = useQuery({
-    queryKey: ["people", "ranks", includeTest],
+    queryKey: ["people", "badges", includeTest],
     queryFn: () => {
       const qs = new URLSearchParams({ sort: "name", limit: "5000" });
       if (includeTest) qs.set("include_test", "true");
@@ -108,16 +112,17 @@ export function RanksPage() {
 
   const people = useMemo(() => peopleQuery.data ?? [], [peopleQuery.data]);
 
-  const countsByRank = useMemo(() => {
-    const counts: Record<MemberRank, number> = {
-      none: 0,
-      green: 0,
+  const countsByBadge = useMemo(() => {
+    const counts: Record<MemberBadge, number> = {
       white: 0,
+      green: 0,
       gold: 0,
+      platinum: 0,
       black: 0,
+      purple: 0,
     };
     for (const p of people) {
-      counts[normalizeRank(p.rank)] += 1;
+      counts[normalizeBadge(p.rank)] += 1;
     }
     return counts;
   }, [people]);
@@ -129,37 +134,38 @@ export function RanksPage() {
 
   const updateParam = (key: string, val: string | null) => {
     const next = new URLSearchParams(searchParams);
+    if (key === "badge") next.delete("rank");
     if (!val) next.delete(key);
     else next.set(key, val);
     setSearchParams(next, { replace: true });
   };
 
-  const invalidateRankData = () => {
+  const invalidateBadgeData = () => {
     for (const key of ["people", "pipeline", "member-360", "admin-audit"]) {
       queryClient.invalidateQueries({ queryKey: [key] });
     }
   };
 
-  const rankMutation = useMutation({
+  const badgeMutation = useMutation({
     mutationFn: ({
       personId,
-      rank,
+      badge,
       note,
     }: {
       personId: number;
-      rank: MemberRank;
+      badge: MemberBadge;
       note?: string;
     }) =>
-      patch<Person>(`/api/people/${personId}/rank`, {
-        rank,
+      patch<Person>(`/api/people/${personId}/badge`, {
+        rank: badge,
         note: note?.trim() || null,
       }),
     onSuccess: (updated) => {
-      invalidateRankData();
-      setDraftRank(null);
+      invalidateBadgeData();
+      setDraftBadge(null);
       setDraftNote("");
       announce(
-        `${updated.preferred_name} is now ${getRankMeta(updated.rank).label} rank.`,
+        `${updated.preferred_name} awarded ${getBadgeMeta(updated.rank).shortLabel} badge.`,
       );
     },
     onError: (err) => announce((err as Error).message, "danger"),
@@ -168,25 +174,25 @@ export function RanksPage() {
   const bulkMutation = useMutation({
     mutationFn: ({
       personIds,
-      rank,
+      badge,
       note,
     }: {
       personIds: number[];
-      rank: MemberRank;
+      badge: MemberBadge;
       note?: string;
     }) =>
-      post<BulkRankUpdateResult>("/api/people/ranks/bulk", {
+      post<BulkBadgeUpdateResult>("/api/people/badges/bulk", {
         person_ids: personIds,
-        rank,
+        rank: badge,
         note: note?.trim() || null,
       }),
     onSuccess: (res, vars) => {
-      invalidateRankData();
+      invalidateBadgeData();
       setBulkReport(res);
       setSelectedIds([]);
       setBulkNote("");
       announce(
-        `Assigned ${RANK_META[vars.rank].label} rank to ${res.succeeded} member${
+        `Assigned ${BADGE_META[vars.badge].shortLabel} badge to ${res.succeeded} member${
           res.succeeded === 1 ? "" : "s"
         }${res.failed ? ` (${res.failed} failed)` : ""}.`,
         res.failed > 0 ? "danger" : "default",
@@ -198,16 +204,18 @@ export function RanksPage() {
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
     const list = people.filter((p) => {
-      const r = normalizeRank(p.rank);
-      if (rankFilter && r !== rankFilter) return false;
+      const b = normalizeBadge(p.rank);
+      if (badgeFilter && b !== badgeFilter) return false;
       if (!q) return true;
+      const meta = getBadgeMeta(b);
       return [
         p.preferred_name,
         p.full_name,
         formatCuId(p.id),
         p.home_zone,
         p.home_precinct,
-        getRankMeta(r).label,
+        meta.label,
+        meta.shortLabel,
         p.rank_updated_by_name,
       ]
         .filter(Boolean)
@@ -218,14 +226,14 @@ export function RanksPage() {
 
     const sorted = [...list];
     sorted.sort((a, b) => {
-      if (sortBy === "rank_desc") {
-        const diff = compareRanks(b.rank, a.rank);
+      if (sortBy === "badge_desc") {
+        const diff = compareBadges(b.rank, a.rank);
         return diff !== 0
           ? diff
           : a.preferred_name.localeCompare(b.preferred_name);
       }
-      if (sortBy === "rank_asc") {
-        const diff = compareRanks(a.rank, b.rank);
+      if (sortBy === "badge_asc") {
+        const diff = compareBadges(a.rank, b.rank);
         return diff !== 0
           ? diff
           : a.preferred_name.localeCompare(b.preferred_name);
@@ -245,7 +253,7 @@ export function RanksPage() {
       return a.preferred_name.localeCompare(b.preferred_name);
     });
     return sorted;
-  }, [people, rankFilter, search, sortBy]);
+  }, [people, badgeFilter, search, sortBy]);
 
   const toggleSelect = (id: number) => {
     setSelectedIds((prev) =>
@@ -255,13 +263,13 @@ export function RanksPage() {
 
   const openMemberDrawer = (person: Person) => {
     setActivePersonId(person.id);
-    setDraftRank(normalizeRank(person.rank));
+    setDraftBadge(normalizeBadge(person.rank));
     setDraftNote("");
   };
 
   const closeMemberDrawer = () => {
     setActivePersonId(null);
-    setDraftRank(null);
+    setDraftBadge(null);
     setDraftNote("");
   };
 
@@ -281,8 +289,8 @@ export function RanksPage() {
   return (
     <div className="grid gap-4">
       <PageHead
-        title="Member Ranks"
-        subtitle="Nothing → Green → White → Gold → Black. Everyone starts at Green; promotions are granted by admins only."
+        title="Recognition Badges"
+        subtitle="KOPINITY Recognition Cup Colours · Everyone starts on White (Community Cup); badge updates are admin-only. Colours signify responsibility, not superiority."
         action={
           <label className="inline-flex min-h-[40px] items-center gap-2 text-xs font-medium text-ops-muted">
             <input
@@ -302,43 +310,62 @@ export function RanksPage() {
         <SurfaceCard className="border-ops-warn/40 bg-ops-warn-bg/60 py-3">
           <p className="text-xs font-medium text-ops-warn">
             View-only mode: only administrator accounts (<code>ops_admin</code>)
-            can assign or promote member ranks.
+            can assign or update member badges.
           </p>
         </SurfaceCard>
       )}
 
-      {/* Interactive Rank Progression Strip (Nothing -> Green -> White -> Gold -> Black) */}
-      <section aria-label="Rank distribution">
-        <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-5">
-          {MEMBER_RANKS.map((r, index) => {
-            const meta = RANK_META[r];
-            const selected = rankFilter === r;
-            const count = countsByRank[r];
+      {/* KOPINITY Recognition Cup Colours — 6 clickable filter cards */}
+      <section aria-label="KOPINITY Recognition Cup Colours" className="grid gap-2.5">
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-[12px] border border-ops-line bg-ops-panel px-4 py-2.5">
+          <div className="flex items-center gap-3">
+            <img
+              src={kopinityLogo}
+              alt="KOPINITY by Community Unlimited"
+              className="h-6 w-auto object-contain"
+            />
+            <span className="text-xs font-semibold text-ops-muted">
+              Recognition Cup Colours
+            </span>
+          </div>
+          <span className="text-xs font-semibold text-ops-ink">
+            Colours signify responsibility, not superiority.
+          </span>
+        </div>
+        <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
+          {MEMBER_BADGES.map((b) => {
+            const meta = BADGE_META[b];
+            const selected = badgeFilter === b;
+            const count = countsByBadge[b];
             return (
               <button
-                key={r}
+                key={b}
                 type="button"
                 aria-pressed={selected}
-                onClick={() => updateParam("rank", selected ? null : r)}
-                className={`grid min-h-[92px] content-between gap-2 rounded-[14px] border p-3.5 text-left transition ${
+                onClick={() => updateParam("badge", selected ? null : b)}
+                className={`flex items-start gap-3 rounded-[14px] border p-3.5 text-left transition ${
                   selected
                     ? `${meta.activeCardClass} ring-2 ring-ops-accent/35`
                     : "border-ops-line bg-ops-panel hover:border-ops-accent/60"
                 }`}
               >
-                <div className="flex items-center justify-between gap-2">
-                  <RankBadge rank={r} />
-                  <span className="text-[11px] font-medium tabular-nums text-ops-muted">
-                    #{index}
-                  </span>
-                </div>
-                <div className="flex items-baseline justify-between gap-2">
-                  <span className="text-[24px] font-bold leading-none tracking-[-0.03em] tabular-nums text-ops-ink">
-                    {count}
-                  </span>
-                  <span className="truncate text-[11px] text-ops-muted">
-                    {meta.subtitle}
-                  </span>
+                <CupBadgeTile badge={b} size="lg" />
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-start justify-between gap-2">
+                    <h2 className="text-[14px] font-bold leading-snug text-ops-ink">
+                      {meta.label}
+                    </h2>
+                    <span className="shrink-0 text-[20px] font-bold leading-none tracking-[-0.03em] tabular-nums text-ops-ink">
+                      {count}
+                    </span>
+                  </div>
+                  <p className="mt-1 text-xs leading-relaxed text-ops-muted">
+                    {meta.description}
+                  </p>
+                  <div className="mt-1.5 flex flex-wrap gap-1">
+                    {b === "white" && <Chip tone="neutral">Default</Chip>}
+                    {meta.honorary && <Chip tone="teal">Honorary · VVIP</Chip>}
+                  </div>
                 </div>
               </button>
             );
@@ -350,22 +377,22 @@ export function RanksPage() {
       <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
         <input
           type="search"
-          aria-label="Search members by name, ID, or rank"
+          aria-label="Search members by name, ID, or badge"
           className={opsInputClass}
           value={search}
           onChange={(e) => setSearch(e.target.value)}
-          placeholder="Search member name, CU-ID, zone…"
+          placeholder="Search member name, CU-ID, badge…"
         />
         <select
-          aria-label="Filter by rank"
+          aria-label="Filter by badge"
           className={opsInputClass}
-          value={rankFilter}
-          onChange={(e) => updateParam("rank", e.target.value || null)}
+          value={badgeFilter}
+          onChange={(e) => updateParam("badge", e.target.value || null)}
         >
-          <option value="">All ranks ({people.length})</option>
-          {MEMBER_RANKS.map((r) => (
-            <option key={r} value={r}>
-              {RANK_META[r].label} ({countsByRank[r]})
+          <option value="">All badges ({people.length})</option>
+          {MEMBER_BADGES.map((b) => (
+            <option key={b} value={b}>
+              {BADGE_META[b].shortLabel} ({countsByBadge[b]})
             </option>
           ))}
         </select>
@@ -375,18 +402,18 @@ export function RanksPage() {
           value={sortBy}
           onChange={(e) => setSortBy(e.target.value as SortMode)}
         >
-          <option value="rank_desc">Rank: highest first</option>
-          <option value="rank_asc">Rank: lowest first</option>
+          <option value="badge_desc">Badge: highest first</option>
+          <option value="badge_asc">Badge: lowest first</option>
           <option value="name">Name (A–Z)</option>
-          <option value="recently_updated">Recently promoted</option>
+          <option value="recently_updated">Recently updated</option>
           <option value="newest">Newest registered</option>
         </select>
-        {(rankFilter || search) && (
+        {(badgeFilter || search) && (
           <OpsButton
             variant="secondary"
             onClick={() => {
               setSearch("");
-              updateParam("rank", null);
+              updateParam("badge", null);
             }}
           >
             Reset filters
@@ -394,7 +421,7 @@ export function RanksPage() {
         )}
       </div>
 
-      {/* Admin Bulk Rank Assignment Bar */}
+      {/* Admin Bulk Badge Assignment Bar */}
       {isAdmin && selectedIds.length > 0 && (
         <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-[12px] border border-ops-accent/40 bg-ops-accent-soft/70 px-3.5 py-2.5 text-sm">
           <span className="font-semibold text-[#075f5d]">
@@ -403,20 +430,20 @@ export function RanksPage() {
           </span>
           <div className="flex flex-wrap items-center gap-2">
             <select
-              aria-label="Bulk target rank"
+              aria-label="Bulk target badge"
               className={`${opsInputClass} !min-h-[38px] !w-auto !py-1 text-xs`}
-              value={bulkRank}
-              onChange={(e) => setBulkRank(e.target.value as MemberRank)}
+              value={bulkBadge}
+              onChange={(e) => setBulkBadge(e.target.value as MemberBadge)}
             >
-              {MEMBER_RANKS.map((r) => (
-                <option key={r} value={r}>
-                  Set to {RANK_META[r].label}
+              {MEMBER_BADGES.map((b) => (
+                <option key={b} value={b}>
+                  Set to {BADGE_META[b].shortLabel}
                 </option>
               ))}
             </select>
             <input
               type="text"
-              aria-label="Optional bulk rank note"
+              aria-label="Optional bulk badge note"
               className={`${opsInputClass} !min-h-[38px] !w-[180px] !py-1 text-xs`}
               value={bulkNote}
               onChange={(e) => setBulkNote(e.target.value)}
@@ -429,12 +456,12 @@ export function RanksPage() {
               onClick={() =>
                 bulkMutation.mutate({
                   personIds: selectedIds,
-                  rank: bulkRank,
+                  badge: bulkBadge,
                   note: bulkNote,
                 })
               }
             >
-              Apply rank
+              Apply badge
             </OpsButton>
             <OpsButton
               variant="quiet"
@@ -452,7 +479,7 @@ export function RanksPage() {
           <div className="flex items-start justify-between gap-2">
             <div>
               <p className="text-sm font-bold text-ops-warn">
-                Bulk rank update finished with {bulkReport.failed} error(s)
+                Bulk badge update finished with {bulkReport.failed} error(s)
               </p>
               <ul className="mt-1 list-disc pl-5 text-xs text-ops-ink">
                 {bulkReport.results
@@ -478,21 +505,23 @@ export function RanksPage() {
       <p className="text-[13px] text-ops-muted">
         Showing {filtered.length} of {people.length} member
         {people.length === 1 ? "" : "s"}
-        {rankFilter ? ` with ${RANK_META[rankFilter].label} rank` : ""}
+        {badgeFilter
+          ? ` with ${BADGE_META[badgeFilter].shortLabel} badge`
+          : ""}
       </p>
 
       {filtered.length === 0 ? (
         <EmptyState
           title="No members match this view"
-          detail="Try clearing your search or selecting a different rank."
+          detail="Try clearing your search or selecting a different badge."
         />
       ) : (
         <>
           {/* Mobile / Tablet Cards (< lg) */}
           <div className="grid gap-2.5 lg:hidden">
             {filtered.map((m) => {
-              const currentRank = normalizeRank(m.rank);
-              const nextRank = getNextRank(currentRank);
+              const currentBadge = normalizeBadge(m.rank);
+              const nextBadge = getNextOperationalBadge(currentBadge);
               const verified = getVerifiedCount(m);
               return (
                 <SurfaceCard key={m.id} className="grid gap-3">
@@ -517,42 +546,42 @@ export function RanksPage() {
                         </p>
                       </div>
                     </button>
-                    <RankBadge rank={currentRank} size="md" />
+                    <MemberBadgePill badge={currentBadge} size="md" />
                   </div>
 
                   {isAdmin ? (
                     <div className="flex flex-wrap items-center gap-2 border-t border-ops-line pt-2.5">
                       <select
-                        aria-label={`Assign rank for ${m.preferred_name}`}
+                        aria-label={`Assign badge for ${m.preferred_name}`}
                         className={`${opsInputClass} !min-h-[40px] flex-1 !py-1 text-xs`}
-                        value={currentRank}
-                        disabled={rankMutation.isPending}
+                        value={currentBadge}
+                        disabled={badgeMutation.isPending}
                         onChange={(e) =>
-                          rankMutation.mutate({
+                          badgeMutation.mutate({
                             personId: m.id,
-                            rank: e.target.value as MemberRank,
+                            badge: e.target.value as MemberBadge,
                           })
                         }
                       >
-                        {MEMBER_RANKS.map((r) => (
-                          <option key={r} value={r}>
-                            {RANK_META[r].label}
+                        {MEMBER_BADGES.map((b) => (
+                          <option key={b} value={b}>
+                            {BADGE_META[b].shortLabel}
                           </option>
                         ))}
                       </select>
-                      {nextRank && (
+                      {nextBadge && (
                         <OpsButton
                           variant="primary"
                           className="!min-h-[40px] !py-1 text-xs"
-                          disabled={rankMutation.isPending}
+                          disabled={badgeMutation.isPending}
                           onClick={() =>
-                            rankMutation.mutate({
+                            badgeMutation.mutate({
                               personId: m.id,
-                              rank: nextRank,
+                              badge: nextBadge,
                             })
                           }
                         >
-                          Promote → {RANK_META[nextRank].label}
+                          Promote → {BADGE_META[nextBadge].shortLabel}
                         </OpsButton>
                       )}
                       <OpsButton
@@ -572,7 +601,7 @@ export function RanksPage() {
                                 ? ` by ${m.rank_updated_by_name}`
                                 : ""
                             }`
-                          : "Starting rank"}
+                          : "Default (Community Cup)"}
                       </span>
                       <button
                         type="button"
@@ -612,9 +641,9 @@ export function RanksPage() {
                     </th>
                   )}
                   <th className="px-3 py-3">Member</th>
-                  <th className="px-3 py-3">Current Rank</th>
+                  <th className="px-3 py-3">Current Badge</th>
                   <th className="px-3 py-3">Training</th>
-                  <th className="px-3 py-3">Last Rank Update</th>
+                  <th className="px-3 py-3">Last Badge Update</th>
                   <th className="px-4 py-3 text-right">
                     {isAdmin ? "Assign / Promote" : "Details"}
                   </th>
@@ -622,8 +651,8 @@ export function RanksPage() {
               </thead>
               <tbody className="divide-y divide-ops-line">
                 {filtered.map((m) => {
-                  const currentRank = normalizeRank(m.rank);
-                  const nextRank = getNextRank(currentRank);
+                  const currentBadge = normalizeBadge(m.rank);
+                  const nextBadge = getNextOperationalBadge(currentBadge);
                   const verified = getVerifiedCount(m);
                   return (
                     <tr key={m.id} className="transition hover:bg-[#f7fbfa]">
@@ -660,7 +689,7 @@ export function RanksPage() {
                         </div>
                       </td>
                       <td className="px-3 py-3">
-                        <RankBadge rank={currentRank} size="md" />
+                        <MemberBadgePill badge={currentBadge} size="md" />
                       </td>
                       <td className="w-[160px] px-3 py-3">
                         <div className="grid gap-1">
@@ -686,47 +715,49 @@ export function RanksPage() {
                             )}
                           </div>
                         ) : (
-                          <span>Starting rank</span>
+                          <span>Default (White)</span>
                         )}
                       </td>
                       <td className="px-4 py-3 text-right">
                         {isAdmin ? (
                           <div className="inline-flex items-center justify-end gap-2">
                             <select
-                              aria-label={`Rank for ${m.preferred_name}`}
-                              className={`${opsInputClass} !min-h-[36px] !w-[116px] !py-1 text-xs`}
-                              value={currentRank}
-                              disabled={rankMutation.isPending}
+                              aria-label={`Badge for ${m.preferred_name}`}
+                              className={`${opsInputClass} !min-h-[36px] !w-[138px] !py-1 text-xs`}
+                              value={currentBadge}
+                              disabled={badgeMutation.isPending}
                               onChange={(e) =>
-                                rankMutation.mutate({
+                                badgeMutation.mutate({
                                   personId: m.id,
-                                  rank: e.target.value as MemberRank,
+                                  badge: e.target.value as MemberBadge,
                                 })
                               }
                             >
-                              {MEMBER_RANKS.map((r) => (
-                                <option key={r} value={r}>
-                                  {RANK_META[r].label}
+                              {MEMBER_BADGES.map((b) => (
+                                <option key={b} value={b}>
+                                  {BADGE_META[b].shortLabel}
                                 </option>
                               ))}
                             </select>
-                            {nextRank ? (
+                            {nextBadge ? (
                               <button
                                 type="button"
-                                disabled={rankMutation.isPending}
+                                disabled={badgeMutation.isPending}
                                 onClick={() =>
-                                  rankMutation.mutate({
+                                  badgeMutation.mutate({
                                     personId: m.id,
-                                    rank: nextRank,
+                                    badge: nextBadge,
                                   })
                                 }
                                 className="inline-flex min-h-[36px] items-center rounded-lg bg-ops-accent px-2.5 text-xs font-semibold text-white transition hover:bg-[#066d6a] disabled:opacity-50"
                               >
-                                Promote → {RANK_META[nextRank].label}
+                                Promote → {BADGE_META[nextBadge].shortLabel}
                               </button>
                             ) : (
                               <span className="inline-flex min-h-[36px] items-center px-2 text-xs font-semibold text-ops-muted">
-                                Max rank
+                                {currentBadge === "purple"
+                                  ? "Honorary"
+                                  : "Top tier"}
                               </span>
                             )}
                             <button
@@ -756,11 +787,11 @@ export function RanksPage() {
         </>
       )}
 
-      {/* Member Rank Detail & Promotion Sheet */}
+      {/* Member Badge Detail & Assignment Sheet */}
       <ResponsiveSheet
         open={activePerson !== null}
         onClose={closeMemberDrawer}
-        title={activePerson?.preferred_name ?? "Member rank"}
+        title={activePerson?.preferred_name ?? "Recognition badge"}
         subtitle={
           activePerson
             ? `${formatCuId(activePerson.id)} · ${
@@ -771,49 +802,61 @@ export function RanksPage() {
       >
         {activePerson && (
           <div className="grid gap-4">
-            <div className="flex items-center justify-between gap-2 rounded-[12px] border border-ops-line bg-ops-page px-3.5 py-3">
-              <div>
-                <p className="text-xs text-ops-muted">Current rank</p>
-                <p className="mt-1">
-                  <RankBadge rank={activePerson.rank} size="md" />
-                </p>
+            <div className="flex items-center justify-between gap-3 rounded-[12px] border border-ops-line bg-ops-page px-3.5 py-3">
+              <div className="flex items-center gap-3">
+                <CupBadgeTile badge={activePerson.rank} size="md" />
+                <div>
+                  <p className="text-xs text-ops-muted">Current badge</p>
+                  <p className="text-sm font-bold text-ops-ink">
+                    {getBadgeMeta(activePerson.rank).label}
+                  </p>
+                  <p className="text-[11px] text-ops-muted">
+                    {getBadgeMeta(activePerson.rank).description}
+                  </p>
+                </div>
               </div>
               <OpsButton
                 variant="secondary"
-                className="!min-h-[38px] !py-1 text-xs"
+                className="!min-h-[38px] shrink-0 !py-1 text-xs"
                 onClick={() => {
                   const id = activePerson.id;
                   closeMemberDrawer();
                   navigate(`/kopinity/members/${id}`, {
-                    state: { returnTo: "/kopinity/ranks", returnLabel: "Ranks" },
+                    state: {
+                      returnTo: "/kopinity/badges",
+                      returnLabel: "Badges",
+                    },
                   });
                 }}
               >
-                Open Member 360° ›
+                360° ›
               </OpsButton>
             </div>
 
             <div className="grid gap-2">
               <p className="text-xs font-semibold uppercase tracking-wider text-ops-muted">
-                Rank progression (Nothing → Green → White → Gold → Black)
+                Select KOPINITY Recognition Cup badge
               </p>
-              <RankLadderPicker
-                value={draftRank ?? normalizeRank(activePerson.rank)}
-                disabled={!isAdmin || rankMutation.isPending}
-                onChange={(next) => setDraftRank(next)}
+              <BadgeLadderPicker
+                value={draftBadge ?? normalizeBadge(activePerson.rank)}
+                disabled={!isAdmin || badgeMutation.isPending}
+                onChange={(next) => setDraftBadge(next)}
               />
+              <p className="text-[11px] text-ops-muted">
+                Colours signify responsibility, not superiority.
+              </p>
             </div>
 
             {isAdmin && (
               <div className="grid gap-3 rounded-[12px] border border-ops-line bg-ops-page p-3.5">
                 <label className="grid gap-1 text-xs font-semibold text-ops-ink">
-                  Promotion / change note (optional — recorded in Audit Logs)
+                  Badge note (optional — recorded in Audit Logs)
                   <textarea
                     rows={2}
                     className={`${opsInputClass} min-h-[72px] py-2 text-sm font-normal`}
                     value={draftNote}
                     onChange={(e) => setDraftNote(e.target.value)}
-                    placeholder="e.g. Promoted after leading Saturday brewing shift"
+                    placeholder="e.g. Appointed Kopi Corner precinct lead at Blk 622"
                   />
                 </label>
 
@@ -824,23 +867,23 @@ export function RanksPage() {
                   <OpsButton
                     variant="primary"
                     disabled={
-                      rankMutation.isPending ||
-                      !draftRank ||
-                      (draftRank === normalizeRank(activePerson.rank) &&
+                      badgeMutation.isPending ||
+                      !draftBadge ||
+                      (draftBadge === normalizeBadge(activePerson.rank) &&
                         !draftNote.trim())
                     }
                     onClick={() => {
-                      if (!draftRank) return;
-                      rankMutation.mutate({
+                      if (!draftBadge) return;
+                      badgeMutation.mutate({
                         personId: activePerson.id,
-                        rank: draftRank,
+                        badge: draftBadge,
                         note: draftNote,
                       });
                     }}
                   >
-                    {rankMutation.isPending
+                    {badgeMutation.isPending
                       ? "Saving…"
-                      : `Save ${RANK_META[draftRank ?? normalizeRank(activePerson.rank)].label} rank`}
+                      : `Save ${BADGE_META[draftBadge ?? normalizeBadge(activePerson.rank)].shortLabel} badge`}
                   </OpsButton>
                 </div>
               </div>
@@ -852,7 +895,7 @@ export function RanksPage() {
                 value={
                   activePerson.rank_updated_at
                     ? formatSgtDateTime(activePerson.rank_updated_at)
-                    : "Default (starting rank)"
+                    : "Default (White — Community Cup)"
                 }
               />
               <LabelPair

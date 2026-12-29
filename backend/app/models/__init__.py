@@ -45,7 +45,9 @@ from app.models.operations import (
 )
 from app.models.pathway import Module, Pathway, Qualification
 from app.models.person import (
+    DEFAULT_MEMBER_BADGE,
     DEFAULT_MEMBER_RANK,
+    MEMBER_BADGES,
     MEMBER_RANKS,
     Availability,
     Consent,
@@ -74,12 +76,14 @@ __all__ = [
     "CONTACT_OUTCOMES",
     "CONTACT_PURPOSES",
     "DECISION_SOURCE_CHOICES",
+    "DEFAULT_MEMBER_BADGE",
     "DEFAULT_MEMBER_RANK",
     "ENROLLMENT_STATUSES",
     "EVENT_STATUSES",
     "FEEDBACK_MODULE_CODES",
     "IMPROVEMENT_PRIORITY_CHOICES",
     "INTEREST_CHOICES",
+    "MEMBER_BADGES",
     "MEMBER_RANKS",
     "NEXT_STEP_BY_MODULE",
     "OUTBOUND_STATUSES",

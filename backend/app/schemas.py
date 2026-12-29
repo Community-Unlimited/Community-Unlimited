@@ -306,7 +306,8 @@ class ConsentOut(ORMModel):
     method: str | None = None
 
 
-MemberRank = Literal["none", "green", "white", "gold", "black"]
+MemberRank = Literal["white", "green", "gold", "platinum", "black", "purple"]
+MemberBadge = MemberRank
 
 
 class PersonOut(ORMModel):
@@ -346,7 +347,7 @@ class PersonOut(ORMModel):
     utm_campaign: str | None = None
     utm_content: str | None = None
     is_test: bool = False
-    rank: MemberRank = "green"
+    rank: MemberRank = "white"
     rank_updated_at: datetime | None = None
     rank_updated_by_name: str | None = None
     notes: str | None = None

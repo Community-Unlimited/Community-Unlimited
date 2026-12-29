@@ -29,11 +29,13 @@ const OPERATIONS_NAV: NavItem[] = [
     match: (p) => p === "/kopinity",
   },
   {
-    to: "/kopinity/ranks",
-    label: "Ranks",
-    icon: "award",
+    to: "/kopinity/badges",
+    label: "Badges",
+    icon: "cup",
     match: (p) =>
-      p.startsWith("/kopinity/ranks") || p.startsWith("/kopinity/tasks"),
+      p.startsWith("/kopinity/badges") ||
+      p.startsWith("/kopinity/ranks") ||
+      p.startsWith("/kopinity/tasks"),
   },
   {
     to: "/kopinity/members",
@@ -115,12 +117,14 @@ const MOBILE_TABS: {
     match: (p) => p === "/kopinity" || p === "/",
   },
   {
-    key: "ranks",
-    label: "Ranks",
-    to: "/kopinity/ranks",
-    icon: "award",
+    key: "badges",
+    label: "Badges",
+    to: "/kopinity/badges",
+    icon: "cup",
     match: (p) =>
-      p.startsWith("/kopinity/ranks") || p.startsWith("/kopinity/tasks"),
+      p.startsWith("/kopinity/badges") ||
+      p.startsWith("/kopinity/ranks") ||
+      p.startsWith("/kopinity/tasks"),
   },
   {
     key: "members",
@@ -479,11 +483,11 @@ export function AdminShell({
             {!inFitness && (
               <>
                 <Link
-                  to="/kopinity/ranks"
+                  to="/kopinity/badges"
                   className="inline-flex min-h-[40px] items-center gap-1.5 rounded-[10px] border border-ops-line bg-ops-panel px-3 py-1.5 text-xs font-semibold text-ops-ink transition hover:border-ops-accent"
                 >
-                  <OpsIcon name="award" className="size-4 text-ops-accent" />
-                  <span>Ranks</span>
+                  <OpsIcon name="cup" className="size-4 text-ops-accent" />
+                  <span>Badges</span>
                 </Link>
                 <OpsButton
                   variant="secondary"
@@ -576,7 +580,7 @@ export function AdminShell({
             <div>
               <p className="text-[15px] font-bold text-ops-ink">Kopinity</p>
               <p className="text-xs text-ops-muted">
-                Community Barista training, ranks &amp; rollout
+                Community Barista training, badges &amp; rollout
               </p>
             </div>
             <Chip tone="green">Active</Chip>

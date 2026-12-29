@@ -8,6 +8,7 @@ import { AdminShell } from "./components/AdminShell";
 import { ToastProvider } from "./primitives";
 import { AcademyPage } from "./pages/AcademyPage";
 import { AdminSettingsPage } from "./pages/AdminSettingsPage";
+import { BadgesPage } from "./pages/BadgesPage";
 import { CommandCentrePage } from "./pages/CommandCentrePage";
 import { CommunicationsPage } from "./pages/CommunicationsPage";
 import { DeploymentAssetsPage } from "./pages/DeploymentAssetsPage";
@@ -16,7 +17,6 @@ import { FitnessWorkspacePage } from "./pages/FitnessWorkspacePage";
 import { MemberProfilePage } from "./pages/MemberProfilePage";
 import { MembersPage } from "./pages/MembersPage";
 import { MorePage } from "./pages/MorePage";
-import { RanksPage } from "./pages/RanksPage";
 import { ReportsPage } from "./pages/ReportsPage";
 import { WorkspaceHub } from "./pages/WorkspaceHub";
 
@@ -34,10 +34,14 @@ export default function RedesignApp({
         <Routes>
           <Route path="/" element={<WorkspaceHub />} />
           <Route path="/kopinity" element={<CommandCentrePage />} />
-          <Route path="/kopinity/ranks" element={<RanksPage />} />
+          <Route path="/kopinity/badges" element={<BadgesPage />} />
+          <Route
+            path="/kopinity/ranks"
+            element={<Navigate to="/kopinity/badges" replace />}
+          />
           <Route
             path="/kopinity/tasks"
-            element={<Navigate to="/kopinity/ranks" replace />}
+            element={<Navigate to="/kopinity/badges" replace />}
           />
           <Route
             path="/kopinity/members"

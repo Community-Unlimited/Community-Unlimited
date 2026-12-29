@@ -509,7 +509,7 @@ def test_alembic_migration_is_cleanly_reversible(tmp_path: Path):
         ).one()
         assert row[0] == "Existing Member"
         assert bool(row[1]) is False
-        assert row[2] == "green"
+        assert row[2] == "white"
     eng.dispose()
 
     # 3. Downgrade cleanly back to f3a81d4c90e2 -> verify tables and rank columns removed & data intact
@@ -566,39 +566,39 @@ def test_member_rank_defaults_admin_only_and_bulk(
     p1 = _register_person(client, name="Alice", phone="91235501", nric="101A")
     p2 = _register_person(client, name="Bob", phone="91235502", nric="102B")
 
-    # Everyone starts at green on registration
+    # Everyone starts at white (Community Cup) on registration
     person_resp = client.get(f"/api/people/{p1}", headers=auth)
     assert person_resp.status_code == 200
-    assert person_resp.json()["rank"] == "green"
+    assert person_resp.json()["rank"] == "white"
 
-    # Non-admin staff cannot assign or promote ranks (403)
+    # Non-admin staff cannot assign or update badges (403)
     assert (
         client.patch(
-            f"/api/people/{p1}/rank", headers=coord_auth, json={"rank": "white"}
+            f"/api/people/{p1}/badge", headers=coord_auth, json={"rank": "green"}
         ).status_code
         == 403
     )
     assert (
         client.patch(
-            f"/api/people/{p1}/rank", headers=trainer_auth, json={"rank": "white"}
+            f"/api/people/{p1}/rank", headers=trainer_auth, json={"rank": "green"}
         ).status_code
         == 403
     )
     assert (
         client.post(
-            "/api/people/ranks/bulk",
+            "/api/people/badges/bulk",
             headers=coord_auth,
-            json={"person_ids": [p1, p2], "rank": "white"},
+            json={"person_ids": [p1, p2], "rank": "green"},
         ).status_code
         == 403
     )
 
-    # Admin can promote through the ladder and demote back to Nothing ("none")
-    for target in ("white", "gold", "black", "none", "green"):
+    # Admin can assign any badge across the KOPINITY Recognition Cup colours
+    for target in ("green", "gold", "platinum", "black", "purple", "white"):
         r = client.patch(
-            f"/api/people/{p1}/rank",
+            f"/api/people/{p1}/badge",
             headers=auth,
-            json={"rank": target, "note": f"Moved to {target}"},
+            json={"rank": target, "note": f"Awarded {target} badge"},
         )
         assert r.status_code == 200, r.text
         data = r.json()
@@ -606,23 +606,23 @@ def test_member_rank_defaults_admin_only_and_bulk(
         assert data["rank_updated_at"] is not None
         assert data["rank_updated_by_name"] is not None
 
-    # Bulk rank update by admin
+    # Bulk badge update by admin
     bulk = client.post(
-        "/api/people/ranks/bulk",
+        "/api/people/badges/bulk",
         headers=auth,
-        json={"person_ids": [p1, p2, 999999], "rank": "gold", "note": "Cohort graduation"},
+        json={"person_ids": [p1, p2, 999999], "rank": "platinum", "note": "Event leadership"},
     )
     assert bulk.status_code == 200, bulk.text
     bres = bulk.json()
     assert bres["succeeded"] == 2
     assert bres["failed"] == 1
 
-    # Filter people by rank & verify pipeline rank counts
-    gold_people = client.get("/api/people?rank=gold", headers=auth).json()
-    assert {p["id"] for p in gold_people} == {p1, p2}
+    # Filter people by badge & verify pipeline badge counts
+    plat_people = client.get("/api/people?badge=platinum", headers=auth).json()
+    assert {p["id"] for p in plat_people} == {p1, p2}
     pipe = client.get("/api/people-summary/pipeline", headers=auth).json()
-    assert pipe["by_rank"]["gold"] == 2
-    assert pipe["by_rank"]["green"] == 0
+    assert pipe["by_badge"]["platinum"] == 2
+    assert pipe["by_rank"]["white"] == 0
 
     # Verify audit event recorded
     logs = client.get(

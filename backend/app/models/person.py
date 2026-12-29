@@ -29,10 +29,14 @@ from app.models.base import Base, TimestampMixin, UtcDateTime
 # status column String(10) and it silently truncated "requested".
 STATUS_LEN = 32
 
-# Ordered member rank progression (low -> high). Everyone starts at "green";
-# promotions and rank changes are admin-only and recorded in AuditEvent.
-MEMBER_RANKS = ("none", "green", "white", "gold", "black")
-DEFAULT_MEMBER_RANK = "green"
+# KOPINITY Recognition Cup badge colours (default: white).
+# Operational progression: white -> green -> gold -> platinum -> black.
+# Royal Purple ("purple") is honorary VVIP recognition outside the operational hierarchy.
+MEMBER_BADGES = ("white", "green", "gold", "platinum", "black", "purple")
+DEFAULT_MEMBER_BADGE = "white"
+# Backwards-compatible aliases
+MEMBER_RANKS = MEMBER_BADGES
+DEFAULT_MEMBER_RANK = DEFAULT_MEMBER_BADGE
 
 
 class Person(Base, TimestampMixin):
@@ -122,12 +126,12 @@ class Person(Base, TimestampMixin):
         Boolean, default=False, server_default=false(), nullable=False
     )
 
-    # Admin-assigned rank: none (Nothing) -> green -> white -> gold -> black.
-    # Everyone starts at green on registration; promotions are admin-only.
+    # Admin-assigned KOPINITY Recognition Cup badge:
+    # white (default) -> green -> gold -> platinum -> black, plus purple (VVIP honorary).
     rank: Mapped[str] = mapped_column(
         String(STATUS_LEN),
-        default=DEFAULT_MEMBER_RANK,
-        server_default=DEFAULT_MEMBER_RANK,
+        default=DEFAULT_MEMBER_BADGE,
+        server_default=DEFAULT_MEMBER_BADGE,
         nullable=False,
     )
     rank_updated_at: Mapped[datetime | None] = mapped_column(UtcDateTime)

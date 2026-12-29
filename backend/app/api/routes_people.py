@@ -74,11 +74,12 @@ _RANK_ADMIN_ROLES = {"ops_admin"}
 _DELETE_ROLES = {"ops_admin", "data_custodian"}
 
 _RANK_LABELS: dict[str, str] = {
-    "none": "Nothing",
-    "green": "Green",
-    "white": "White",
+    "white": "White — Community Cup",
+    "green": "Emerald Green",
     "gold": "Gold",
+    "platinum": "Platinum",
     "black": "Black",
+    "purple": "Royal Purple",
 }
 
 
@@ -86,7 +87,7 @@ def _require_rank_admin(user: StaffUser) -> None:
     if user.role not in _RANK_ADMIN_ROLES:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Only administrators can assign or promote member ranks.",
+            detail="Only administrators can assign or update member badges.",
         )
 
 
@@ -132,7 +133,11 @@ def list_people(
     deployable: bool | None = None,
     rank: MemberRank | None = Query(
         default=None,
-        description="Filter by assigned rank (none, green, white, gold, black).",
+        description="Filter by assigned badge (white, green, gold, platinum, black, purple).",
+    ),
+    badge: MemberRank | None = Query(
+        default=None,
+        description="Alias for rank filter (white, green, gold, platinum, black, purple).",
     ),
     missing_module: str | None = Query(
         default=None,
@@ -154,8 +159,9 @@ def list_people(
     )
     if not include_test:
         stmt = stmt.where(Person.is_test.is_(False))
-    if rank is not None:
-        stmt = stmt.where(Person.rank == rank)
+    effective_badge = badge or rank
+    if effective_badge is not None:
+        stmt = stmt.where(Person.rank == effective_badge)
 
     if sort == "newest":
         stmt = stmt.order_by(Person.created_at.desc(), Person.id.desc())
@@ -575,6 +581,7 @@ def delete_person(
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
+@router.patch("/{person_id}/badge", response_model=PersonDetailOut)
 @router.patch("/{person_id}/rank", response_model=PersonDetailOut)
 def update_person_rank(
     person_id: int,
@@ -582,7 +589,7 @@ def update_person_rank(
     db: DbSession,
     user: CurrentStaff,
 ) -> PersonDetailOut:
-    """Admin-only rank assignment / promotion (Nothing -> Green -> White -> Gold -> Black)."""
+    """Admin-only badge assignment (White -> Emerald Green -> Gold -> Platinum -> Black, plus Royal Purple VVIP)."""
     _require_rank_admin(user)
     person = db.get(Person, person_id)
     if person is None:
@@ -604,7 +611,7 @@ def update_person_rank(
             entity_type="person",
             entity_id=person.id,
             actor=user,
-            summary=f"changed {person.preferred_name} rank: {old_label} -> {new_label}",
+            summary=f"changed {person.preferred_name} badge: {old_label} -> {new_label}",
             detail={
                 "old_rank": old_rank,
                 "new_rank": new_rank,
@@ -617,13 +624,14 @@ def update_person_rank(
     return _serialize_person_detail(db, person)
 
 
+@router.post("/badges/bulk", response_model=BulkRankUpdateResult)
 @router.post("/ranks/bulk", response_model=BulkRankUpdateResult)
 def bulk_update_ranks(
     payload: BulkRankUpdateRequest,
     db: DbSession,
     user: CurrentStaff,
 ) -> BulkRankUpdateResult:
-    """Admin-only bulk rank assignment across multiple members."""
+    """Admin-only bulk badge assignment across multiple members."""
     _require_rank_admin(user)
 
     clean_note = (payload.note or "").strip() or None
@@ -668,7 +676,7 @@ def bulk_update_ranks(
             entity_type="person",
             entity_id=person.id,
             actor=user,
-            summary=f"bulk rank update for {person.preferred_name}: {old_label} -> {new_label}",
+            summary=f"bulk badge update for {person.preferred_name}: {old_label} -> {new_label}",
             detail={
                 "old_rank": old_rank,
                 "new_rank": new_rank,
@@ -870,6 +878,7 @@ def pipeline_summary(
         "registered": len(people),
         "by_module": counts,
         "by_rank": rank_counts,
+        "by_badge": rank_counts,
         "deployable": len(deployable_ids),
         "missing_exactly_one_module": missing_one,
         "disciples": sum(1 for p in people if p.disciple_status),
