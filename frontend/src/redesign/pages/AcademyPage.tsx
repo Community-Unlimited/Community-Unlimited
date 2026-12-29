@@ -20,6 +20,7 @@ import type {
   Person,
   ScheduledEvent,
 } from "../../api/types";
+import { formatWhatsAppProvider } from "../../utils/whatsapp";
 import { OpsIcon } from "../icons";
 import {
   Chip,
@@ -1161,7 +1162,7 @@ export function AcademyPage() {
                     }
                   >
                     {invitePreviewQuery.data.bridge_connected
-                      ? `Ready (${invitePreviewQuery.data.whatsapp_provider})`
+                      ? `Ready (${formatWhatsAppProvider(invitePreviewQuery.data.whatsapp_provider)})`
                       : `Unavailable (${invitePreviewQuery.data.bridge_state})`}
                   </Chip>
                 }

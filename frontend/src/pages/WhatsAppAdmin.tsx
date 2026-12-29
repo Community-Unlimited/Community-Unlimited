@@ -2,6 +2,8 @@ import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { get, post } from "../api/client";
 import type { WhatsAppAdminStatus } from "../api/types";
+import { WhatsAppInbox } from "../components/WhatsAppInbox";
+import { formatWhatsAppProvider } from "../utils/whatsapp";
 import {
   AlertTriangleIcon,
   CheckCircleIcon,
@@ -61,6 +63,8 @@ export default function WhatsAppAdmin() {
   const isConnected = status?.connected === true && status?.state === "connected";
   const isQrState = status?.state === "qr" && !!status?.qrDataUrl;
   const isStarting = status?.state === "starting" || connectMutation.isPending;
+  const bridgeError =
+    status?.state === "error" || status?.ok === false ? status?.error : null;
 
   const stateLabel = isConnected
     ? "Connected & Active"
@@ -68,7 +72,9 @@ export default function WhatsAppAdmin() {
       ? "Awaiting QR Scan"
       : isStarting
         ? "Starting Bridge…"
-        : "Not Linked";
+        : bridgeError
+          ? "Bridge Unreachable"
+          : "Not Linked";
 
   return (
     <>
@@ -76,13 +82,14 @@ export default function WhatsAppAdmin() {
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-white/10 bg-[#032623]/70 p-3.5 sm:p-4">
           <div className="min-w-0">
             <p className="text-[11px] font-bold uppercase tracking-[0.09em] text-cu-teal-edge">
-              WhatsApp Bridge · Oracle Cloud VM (ap-singapore-1)
+              WhatsApp Business Bridge · Google Cloud (us-west1)
             </p>
             <h2 className="mt-1 text-base font-bold text-white sm:text-xl">
               Official Coordinator WhatsApp Channel
             </h2>
             <p className="mt-0.5 text-xs text-cu-teal-edge/80">
-              Sends volunteer session invites and collects automatic RSVPs.
+              Sends tap-to-vote event polls, syncs Business labels, and captures
+              live replies &amp; delivery receipts.
             </p>
           </div>
 
@@ -137,7 +144,10 @@ export default function WhatsAppAdmin() {
               />
               <TelemetryStat
                 label="Provider"
-                value={status?.provider ?? "baileys"}
+                value={formatWhatsAppProvider(
+                  status?.provider,
+                  status?.providerLabel,
+                )}
                 tone="teal"
               />
               <TelemetryStat
@@ -153,9 +163,9 @@ export default function WhatsAppAdmin() {
                   Permanent Session Persistence
                 </h3>
                 <p className="mt-1 text-xs leading-relaxed text-cu-body-text">
-                  Login tokens and browser profile are stored on the dedicated{" "}
-                  <strong>Oracle Cloud NVMe persistent volume</strong> with 8 GB
-                  swap memory. The connection stays alive across redeployments.
+                  Session auth state, poll keys, and Business labels are persisted
+                  on the dedicated <strong>Google Cloud VM (us-west1)</strong>{" "}
+                  behind Cloudflare Tunnel (<code>whatsapp.community-unlimited.com</code>).
                 </p>
               </div>
               <div className="rounded-xl border border-cu-line-soft bg-[#f8fafb] p-3.5">
@@ -172,9 +182,10 @@ export default function WhatsAppAdmin() {
           </div>
         </TelemetryBar>
 
-        {(error || actionError) && (
+        {(error || actionError || bridgeError) && (
           <Banner tone="red">
             {actionError ||
+              bridgeError ||
               (error as Error)?.message ||
               "Could not reach WhatsApp service."}
           </Banner>
@@ -199,7 +210,7 @@ export default function WhatsAppAdmin() {
                 </div>
                 <div className="min-w-0">
                   <h2 className="truncate text-[1.0625rem] font-bold text-cu-ink">
-                    {status?.displayName || "Verified WhatsApp Account"}
+                    {status?.displayName || "Verified WhatsApp Business Account"}
                   </h2>
                   <p className="mt-0.5 text-xs sm:text-sm">
                     <span className="font-semibold text-cu-teal-ink">
@@ -209,7 +220,7 @@ export default function WhatsAppAdmin() {
                       •
                     </span>
                     <span className="text-cu-body-text">
-                      Oracle Cloud VM (ap-singapore-1)
+                      {status?.bridgeHost || "whatsapp.community-unlimited.com"}
                     </span>
                   </p>
                 </div>
@@ -221,8 +232,8 @@ export default function WhatsAppAdmin() {
             </div>
 
             <div className="mt-3.5 rounded-xl border border-cu-line-soft bg-[#f8fafb] px-3.5 py-3 text-xs text-cu-body-text">
-              Automated session invitations and RSVP confirmations are actively
-              routing through this verified coordinator number.
+              Tap-to-vote event polls, delivery/read receipts, and WhatsApp
+              Business labels are active through this verified coordinator number.
             </div>
 
             <div className="mt-3.5 flex flex-wrap items-center justify-between gap-2 border-t border-cu-line-soft pt-3">
@@ -294,7 +305,7 @@ export default function WhatsAppAdmin() {
                       1
                     </span>
                     <span>
-                      Open <strong>WhatsApp</strong> on your mobile phone.
+                      Open <strong>WhatsApp Business</strong> on your mobile phone.
                     </span>
                   </li>
                   <li className="flex items-center gap-3">
@@ -363,8 +374,8 @@ export default function WhatsAppAdmin() {
                     No WhatsApp Device Linked
                   </h2>
                   <p className="mt-0.5 text-xs text-cu-body-text sm:text-sm">
-                    Link the coordinator&apos;s WhatsApp phone to send real-time
-                    event invitations and capture RSVPs.
+                    Link the coordinator&apos;s WhatsApp Business phone to send
+                    real-time event polls and capture RSVPs.
                   </p>
                 </div>
               </div>
@@ -391,6 +402,15 @@ export default function WhatsAppAdmin() {
             </div>
           </article>
         )}
+
+        <RosterHeader
+          title="WhatsApp Chat Inbox"
+          countLabel={status?.isBusiness ? "WhatsApp Business" : "Live View"}
+        />
+        <WhatsAppInbox
+          bridgeConnected={isConnected || status?.provider === "fake"}
+          isBusinessHint={Boolean(status?.isBusiness)}
+        />
       </PageContent>
     </>
   );

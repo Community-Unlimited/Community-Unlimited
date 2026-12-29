@@ -1,8 +1,7 @@
-"""Client for Oracle Cloud Unify WhatsApp Bridge.
+"""Client for the persistent WhatsApp Web Bridge (Google Cloud / Baileys).
 
-Interacts with the persistent WhatsApp Web instance hosted on the Oracle Cloud
-Infrastructure (OCI) VM at https://whatsapp.rejey-services.tech.
-Provides status checks, QR pairing generation, disconnects, and message sends.
+Provides status checks, QR pairing generation, disconnects, text & native poll
+sends, and WhatsApp Business label management over HTTPS.
 """
 
 from __future__ import annotations
@@ -10,10 +9,18 @@ from __future__ import annotations
 import hashlib
 import time
 from typing import Any
+from urllib.parse import urlparse
 
 import httpx
 
 from app.config import get_settings
+
+
+def _clean_chat_id(chat_id: str) -> str:
+    clean = chat_id.replace("+", "").replace("whatsapp:", "").strip()
+    if "@" not in clean:
+        clean = f"{clean}@c.us"
+    return clean
 
 
 class OracleWhatsAppClient:
@@ -29,6 +36,7 @@ class OracleWhatsAppClient:
         self._token = token or settings.oracle_whatsapp_token
         self._user_id = user_id or settings.oracle_whatsapp_user_id
         self._timeout = timeout
+        self._host = urlparse(self._url).hostname or self._url
 
     @property
     def headers(self) -> dict[str, str]:
@@ -37,14 +45,22 @@ class OracleWhatsAppClient:
             headers["Authorization"] = f"Bearer {self._token}"
         return headers
 
+    def _meta(self) -> dict[str, Any]:
+        return {
+            "provider": "oracle",
+            "providerLabel": "WhatsApp Business Bridge (Google Cloud)",
+            "bridgeHost": self._host,
+        }
+
     def get_status(self) -> dict[str, Any]:
         """Fetch current session status, phone number, and QR code if pairing."""
         if not self._user_id:
             return {
+                **self._meta(),
                 "ok": False,
                 "connected": False,
                 "state": "unconfigured",
-                "error": "Oracle WhatsApp user ID is not configured",
+                "error": "WhatsApp bridge user ID is not configured",
             }
 
         endpoint = f"{self._url}/v1/users/{self._user_id}/status"
@@ -52,14 +68,16 @@ class OracleWhatsAppClient:
             res = httpx.get(endpoint, headers=self.headers, timeout=self._timeout)
         except httpx.HTTPError as exc:
             return {
+                **self._meta(),
                 "ok": False,
                 "connected": False,
                 "state": "error",
-                "error": f"Failed to connect to Oracle bridge: {exc}",
+                "error": f"Failed to connect to WhatsApp bridge: {exc}",
             }
 
         if res.status_code >= 400:
             return {
+                **self._meta(),
                 "ok": False,
                 "connected": False,
                 "state": "error",
@@ -68,8 +86,8 @@ class OracleWhatsAppClient:
 
         data = res.json()
         return {
+            **self._meta(),
             "ok": True,
-            "provider": "oracle",
             "connected": bool(data.get("connected")),
             "state": data.get("state", "disconnected"),
             "phone": data.get("phone"),
@@ -77,6 +95,9 @@ class OracleWhatsAppClient:
             "qrDataUrl": data.get("qrDataUrl"),
             "error": data.get("error"),
             "sessionGeneration": data.get("sessionGeneration"),
+            "isBusiness": bool(data.get("isBusiness", False)),
+            "labelCount": int(data.get("labelCount", 0) or 0),
+            "pollSupport": bool(data.get("pollSupport", False)),
         }
 
     def connect(self) -> dict[str, Any]:
@@ -86,6 +107,7 @@ class OracleWhatsAppClient:
             res = httpx.post(endpoint, headers=self.headers, json={}, timeout=self._timeout)
         except httpx.HTTPError as exc:
             return {
+                **self._meta(),
                 "ok": False,
                 "connected": False,
                 "state": "error",
@@ -94,6 +116,7 @@ class OracleWhatsAppClient:
 
         if res.status_code >= 400:
             return {
+                **self._meta(),
                 "ok": False,
                 "connected": False,
                 "state": "error",
@@ -102,8 +125,8 @@ class OracleWhatsAppClient:
 
         data = res.json()
         return {
+            **self._meta(),
             "ok": True,
-            "provider": "oracle",
             "connected": bool(data.get("connected")),
             "state": data.get("state", "starting"),
             "phone": data.get("phone"),
@@ -111,6 +134,9 @@ class OracleWhatsAppClient:
             "qrDataUrl": data.get("qrDataUrl"),
             "error": data.get("error"),
             "sessionGeneration": data.get("sessionGeneration"),
+            "isBusiness": bool(data.get("isBusiness", False)),
+            "labelCount": int(data.get("labelCount", 0) or 0),
+            "pollSupport": bool(data.get("pollSupport", False)),
         }
 
     def disconnect(self) -> dict[str, Any]:
@@ -120,6 +146,7 @@ class OracleWhatsAppClient:
             res = httpx.post(endpoint, headers=self.headers, json={}, timeout=self._timeout)
         except httpx.HTTPError as exc:
             return {
+                **self._meta(),
                 "ok": False,
                 "connected": False,
                 "state": "error",
@@ -128,6 +155,7 @@ class OracleWhatsAppClient:
 
         if res.status_code >= 400:
             return {
+                **self._meta(),
                 "ok": False,
                 "connected": False,
                 "state": "error",
@@ -136,8 +164,8 @@ class OracleWhatsAppClient:
 
         data = res.json()
         return {
+            **self._meta(),
             "ok": True,
-            "provider": "oracle",
             "connected": False,
             "state": data.get("state", "disconnected"),
             "phone": None,
@@ -147,24 +175,18 @@ class OracleWhatsAppClient:
         }
 
     def send(self, chat_id: str, text: str, reply_to: str | None = None) -> dict[str, Any]:
-        """Send a message through the connected WhatsApp account."""
-        # 1. Fetch current status to get sessionGeneration
+        """Send a text message through the connected WhatsApp account."""
         status = self.get_status()
         if not status.get("connected"):
-            return {"ok": False, "error": "WhatsApp account is not connected on Oracle bridge"}
+            return {"ok": False, "error": "WhatsApp account is not connected on bridge"}
 
         generation = status.get("sessionGeneration")
-        # Format stable operationId
         op_seed = f"{self._user_id}:{chat_id}:{text}:{time.time()}"
         operation_id = hashlib.sha256(op_seed.encode("utf-8")).hexdigest()
 
-        # Format chatId to @c.us if needed
-        clean_chat = chat_id.replace("+", "").replace("whatsapp:", "").strip()
-        if not ("@" in clean_chat):
-            clean_chat = f"{clean_chat}@c.us"
-
+        clean_chat = _clean_chat_id(chat_id)
         endpoint = f"{self._url}/v1/users/{self._user_id}/send"
-        payload = {
+        payload: dict[str, Any] = {
             "chatId": clean_chat,
             "text": text,
             "operationId": operation_id,
@@ -181,4 +203,119 @@ class OracleWhatsAppClient:
         if res.status_code >= 400:
             return {"ok": False, "error": f"Send error ({res.status_code}): {res.text[:300]}"}
 
+        return res.json()
+
+    def send_poll(
+        self,
+        chat_id: str,
+        question: str,
+        options: list[str],
+        selectable_count: int = 1,
+    ) -> dict[str, Any]:
+        """Send a native single-choice WhatsApp Poll through the bridge."""
+        status = self.get_status()
+        if not status.get("connected"):
+            return {"ok": False, "error": "WhatsApp account is not connected on bridge"}
+
+        generation = status.get("sessionGeneration")
+        op_seed = f"{self._user_id}:poll:{chat_id}:{question}:{time.time()}"
+        operation_id = hashlib.sha256(op_seed.encode("utf-8")).hexdigest()
+
+        clean_chat = _clean_chat_id(chat_id)
+        endpoint = f"{self._url}/v1/users/{self._user_id}/send-poll"
+        payload = {
+            "chatId": clean_chat,
+            "question": question,
+            "options": options,
+            "selectableCount": selectable_count,
+            "operationId": operation_id,
+            "sessionGeneration": generation,
+        }
+
+        try:
+            res = httpx.post(endpoint, headers=self.headers, json=payload, timeout=self._timeout)
+        except httpx.HTTPError as exc:
+            return {"ok": False, "error": f"Transport poll error: {exc}"}
+
+        if res.status_code in (404, 405):
+            return {
+                "ok": False,
+                "unsupported": True,
+                "error": f"Bridge does not support polls ({res.status_code})",
+            }
+
+        if res.status_code >= 400:
+            return {"ok": False, "error": f"Poll send error ({res.status_code}): {res.text[:300]}"}
+
+        return res.json()
+
+    def get_labels(self, timeout: float = 5.0) -> dict[str, Any]:
+        """Fetch synced WhatsApp Business labels and chat-to-label associations."""
+        if not self._user_id:
+            return {"ok": False, "isBusiness": False, "labels": [], "chatLabels": {}}
+
+        endpoint = f"{self._url}/v1/users/{self._user_id}/labels"
+        try:
+            res = httpx.get(endpoint, headers=self.headers, timeout=timeout)
+        except httpx.HTTPError as exc:
+            return {
+                "ok": False,
+                "isBusiness": False,
+                "labels": [],
+                "chatLabels": {},
+                "error": f"Failed to fetch labels: {exc}",
+            }
+
+        if res.status_code >= 400:
+            return {
+                "ok": False,
+                "isBusiness": False,
+                "labels": [],
+                "chatLabels": {},
+                "error": f"Labels error ({res.status_code}): {res.text[:200]}",
+            }
+
+        data = res.json()
+        return {
+            "ok": True,
+            "isBusiness": bool(data.get("isBusiness", False)),
+            "labels": data.get("labels") or [],
+            "chatLabels": data.get("chatLabels") or {},
+        }
+
+    def create_label(self, name: str, color: int = 0) -> dict[str, Any]:
+        """Create a new WhatsApp Business label on the connected account."""
+        endpoint = f"{self._url}/v1/users/{self._user_id}/labels"
+        try:
+            res = httpx.post(
+                endpoint,
+                headers=self.headers,
+                json={"name": name, "color": color},
+                timeout=self._timeout,
+            )
+        except httpx.HTTPError as exc:
+            return {"ok": False, "error": f"Transport label create error: {exc}"}
+
+        if res.status_code >= 400:
+            return {"ok": False, "error": f"Label create error ({res.status_code}): {res.text[:200]}"}
+        return res.json()
+
+    def set_chat_label(
+        self, chat_id: str, label_id: str, action: str = "add"
+    ) -> dict[str, Any]:
+        """Add or remove a WhatsApp Business label on a specific chat."""
+        clean_chat = _clean_chat_id(chat_id)
+        endpoint = f"{self._url}/v1/users/{self._user_id}/chats/{clean_chat}/labels"
+        try:
+            res = httpx.post(
+                endpoint,
+                headers=self.headers,
+                json={"labelId": label_id, "action": action},
+                timeout=self._timeout,
+            )
+        except httpx.HTTPError as exc:
+            return {"ok": False, "error": f"Transport chat label error: {exc}"}
+
+        if res.status_code >= 400:
+            return {"ok": False, "error": f"Chat label error ({res.status_code}): {res.text[:200]}"}
         return res.json()

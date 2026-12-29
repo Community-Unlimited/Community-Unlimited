@@ -14,6 +14,7 @@ import type {
   ProgrammeConfig,
   StaffUser,
 } from "../../api/types";
+import { formatWhatsAppProvider } from "../../utils/whatsapp";
 import {
   Chip,
   EmptyState,
@@ -276,7 +277,7 @@ export function AdminSettingsPage({
                 />
                 <LabelPair
                   label="WhatsApp provider"
-                  value={configQuery.data.whatsapp_provider}
+                  value={formatWhatsAppProvider(configQuery.data.whatsapp_provider)}
                 />
                 <LabelPair
                   label="Signed-in role"

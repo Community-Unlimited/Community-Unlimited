@@ -123,10 +123,14 @@ def handle_payload(db: Session, payload: dict[str, Any]) -> dict[str, int]:
         button_payload = None
         text_body = None
         if msg_type == "button":
-            button_payload = (message.get("button") or {}).get("payload")
+            btn = message.get("button") or {}
+            button_payload = btn.get("payload")
+            text_body = btn.get("text") or None
         elif msg_type == "interactive":
             interactive = message.get("interactive") or {}
-            button_payload = (interactive.get("button_reply") or {}).get("id")
+            reply = interactive.get("button_reply") or {}
+            button_payload = reply.get("id")
+            text_body = reply.get("title") or None
         elif msg_type == "text":
             text_body = (message.get("text") or {}).get("body")
 

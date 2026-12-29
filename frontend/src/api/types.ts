@@ -463,6 +463,8 @@ export interface PendingQualification {
 export interface WhatsAppAdminStatus {
   ok: boolean;
   provider: string;
+  providerLabel?: string | null;
+  bridgeHost?: string | null;
   connected: boolean;
   state: "connected" | "qr" | "disconnected" | "starting" | "error" | "unconfigured";
   phone?: string | null;
@@ -470,6 +472,92 @@ export interface WhatsAppAdminStatus {
   qrDataUrl?: string | null;
   error?: string | null;
   sessionGeneration?: string | null;
+  isBusiness?: boolean;
+  labelCount?: number;
+  pollSupport?: boolean;
+}
+
+export interface WhatsAppBusinessLabel {
+  id: string;
+  name: string;
+  color?: number;
+  predefinedId?: string | null;
+}
+
+export interface WhatsAppConversationRsvp {
+  event_id: number;
+  event_title: string | null;
+  response: "yes" | "no" | "maybe";
+  responded_at: string;
+}
+
+export interface WhatsAppConversationSummary {
+  key: string;
+  person_id: number | null;
+  member_code: string | null;
+  name: string;
+  phone_e164: string;
+  phone_masked: string;
+  wa_id: string;
+  whatsapp_consent: boolean;
+  is_test: boolean;
+  last_message_text: string;
+  last_message_direction: "inbound" | "outbound" | null;
+  last_message_status: string | null;
+  last_message_at: string | null;
+  outbound_count: number;
+  inbound_count: number;
+  failed_count: number;
+  latest_rsvp: WhatsAppConversationRsvp | null;
+  label_ids: string[];
+}
+
+export interface WhatsAppContactCandidate {
+  person_id: number;
+  member_code: string;
+  name: string;
+  phone_masked: string;
+  wa_id: string;
+  whatsapp_consent: boolean;
+}
+
+export interface WhatsAppConversationsResponse {
+  conversations: WhatsAppConversationSummary[];
+  contacts: WhatsAppContactCandidate[];
+  labels: WhatsAppBusinessLabel[];
+  labels_available: boolean;
+  is_business_account: boolean;
+}
+
+export interface WhatsAppChatMessage {
+  id: string;
+  direction: "outbound" | "inbound";
+  kind: string;
+  text: string;
+  poll_options: string[] | null;
+  rsvp_response: "yes" | "no" | "maybe" | null;
+  event_id: number | null;
+  event_title: string | null;
+  status: string | null;
+  error: string | null;
+  timestamp: string;
+}
+
+export interface WhatsAppConversationThread {
+  conversation: {
+    key: string;
+    person_id: number | null;
+    member_code: string | null;
+    name: string;
+    phone_e164: string;
+    phone_masked: string;
+    wa_id: string;
+    whatsapp_consent: boolean;
+    is_test: boolean;
+    latest_rsvp: WhatsAppConversationRsvp | null;
+    label_ids: string[];
+  };
+  messages: WhatsAppChatMessage[];
 }
 
 export interface StaffMe {
@@ -662,6 +750,7 @@ export interface CommunicationsActivity {
     event_id: number | null;
     event_title: string | null;
     kind: string;
+    text?: string;
     status: string;
     attempts: number;
     error: string | null;
