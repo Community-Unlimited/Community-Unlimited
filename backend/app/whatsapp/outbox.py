@@ -6,16 +6,23 @@ idempotent, always auditable, and never lost when the provider is unreachable.
 
 from __future__ import annotations
 
+import logging
+import uuid
 from datetime import datetime
 
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
 from app.models import OutboundMessage, Person, ScheduledEvent, utcnow
+from app.services import audit
 from app.services.calendar import SGT
 from app.utils.phone import to_wa_id
 from app.whatsapp import templates
 from app.whatsapp.provider import get_provider
+
+logger = logging.getLogger(__name__)
+
+_ZH_WEEKDAYS = ("星期一", "星期二", "星期三", "星期四", "星期五", "星期六", "星期日")
 
 
 def invite_dedupe_key(
@@ -113,6 +120,147 @@ def build_event_cancelled_text(
         f"Hi {preferred_name}, *{event.title}* on {when_str} at {event.venue} "
         "has been cancelled. Apologies for any inconvenience."
     )
+
+
+def _format_12h(dt: datetime) -> str:
+    hour12 = dt.hour % 12 or 12
+    meridiem = "AM" if dt.hour < 12 else "PM"
+    return f"{hour12}:{dt:%M} {meridiem}"
+
+
+def build_enrollment_confirmed_text(
+    *,
+    preferred_name: str,
+    event: ScheduledEvent,
+    language: str = "en",
+) -> str:
+    """Clear WhatsApp confirmation sent immediately after a member books a seat."""
+    name = (preferred_name or "").strip() or "there"
+    local_start = event.starts_at.astimezone(SGT)
+    local_end = event.ends_at.astimezone(SGT)
+    time_range = f"{_format_12h(local_start)} - {_format_12h(local_end)}"
+
+    if (language or "en").strip().lower() == "zh":
+        weekday_zh = _ZH_WEEKDAYS[local_start.weekday()]
+        date_zh = f"{local_start.year}年{local_start.month}月{local_start.day}日（{weekday_zh}）"
+        return (
+            f"{name} 您好！☕✨\n\n"
+            f"您报名的 *{event.title}* 名额已确认！\n\n"
+            f"📅 *日期：* {date_zh}\n"
+            f"⏰ *时间：* {time_range}\n"
+            f"📍 *地点：* {event.venue}\n\n"
+            "期待与您相见！\n\n"
+            "祝好，\n"
+            "*Kopinity · Community Unlimited*"
+        )
+
+    date_en = f"{local_start:%A}, {local_start.day} {local_start:%B %Y}"
+    return (
+        f"Hi {name}! ☕✨\n\n"
+        f"Your seat for *{event.title}* on *{date_en}* ({time_range}) has been confirmed!\n\n"
+        f"📅 *Date:* {date_en}\n"
+        f"⏰ *Time:* {time_range}\n"
+        f"📍 *Venue:* {event.venue}\n\n"
+        "We look forward to seeing you there!\n\n"
+        "Warmly,\n"
+        "*Kopinity by Community Unlimited*"
+    )
+
+
+def send_enrollment_confirmation(
+    db: Session,
+    event: ScheduledEvent,
+    person: Person,
+) -> OutboundMessage | None:
+    """Send an immediate WhatsApp booking confirmation for a confirmed seat.
+
+    Transactional booking confirmations are triggered directly by the member's
+    own registration, so they do not gate on the legacy registration checkbox
+    (QA/test accounts are still skipped). Provider failures are recorded on the
+    outbound row and never bubble up to break the member's booking.
+    """
+    if person.is_test:
+        return None
+
+    wa_id = to_wa_id(person.phone_e164)
+    text = build_enrollment_confirmed_text(
+        preferred_name=person.preferred_name,
+        event=event,
+        language=person.preferred_language or "en",
+    )
+    payload = templates.free_text(wa_id, text)
+    message = OutboundMessage(
+        person_id=person.id,
+        event_id=event.id,
+        kind="enrollment_confirmed",
+        dedupe_key=f"enrollment_confirmed:{event.id}:person:{person.id}:{uuid.uuid4().hex}",
+        status="sending",
+        to_wa_id=wa_id,
+        payload=payload,
+        attempts=1,
+    )
+    db.add(message)
+    db.commit()
+    db.refresh(message)
+
+    try:
+        result = get_provider().send(payload)
+    except Exception as exc:  # pragma: no cover - defensive guard
+        logger.warning(
+            "Enrollment confirmation WhatsApp send raised for person %s event %s: %s",
+            person.id,
+            event.id,
+            exc,
+        )
+        message.status = "failed"
+        message.error = str(exc)[:500]
+        audit.record(
+            db,
+            action="whatsapp.enrollment_confirmed_failed",
+            entity_type="person",
+            entity_id=person.id,
+            actor_type="system",
+            summary=f"Seat confirmation WhatsApp failed for {person.preferred_name}",
+            detail={"person_id": person.id, "event_id": event.id, "error": message.error},
+        )
+        db.commit()
+        db.refresh(message)
+        return message
+
+    if result.ok:
+        message.status = "sent"
+        message.sent_at = utcnow()
+        message.provider_message_id = result.provider_message_id
+        message.error = None
+    else:
+        message.status = "failed"
+        message.error = result.error
+
+    audit.record(
+        db,
+        action=(
+            "whatsapp.enrollment_confirmed_sent"
+            if result.ok
+            else "whatsapp.enrollment_confirmed_failed"
+        ),
+        entity_type="person",
+        entity_id=person.id,
+        actor_type="system",
+        summary=(
+            f"Seat confirmation WhatsApp to {person.preferred_name} "
+            f"for {event.title!r}: {message.status}"
+        ),
+        detail={
+            "person_id": person.id,
+            "event_id": event.id,
+            "outbound_message_id": message.id,
+            "status": message.status,
+            "error": message.error,
+        },
+    )
+    db.commit()
+    db.refresh(message)
+    return message
 
 
 def queue_event_invite(

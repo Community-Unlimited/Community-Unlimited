@@ -80,14 +80,14 @@ def test_passport_lookup_requires_matching_phone_and_nric(
     assert ok.json()["passport"]["preferred_name"] == "Siti"
     assert ok.json()["passport_token"]
 
-    # Last 3 characters of NRIC (e.g. "89C" for "789C") also unlocks cleanly.
-    ok_last3 = client.post(
+    # Short 3-character NRIC suffix is rejected (full 4 chars required).
+    short_nric = client.post(
         "/api/passport/lookup",
         json={"phone": "9333 4444", "nric_last4": "89c"},
     )
-    assert ok_last3.status_code == 200, ok_last3.text
-    assert ok_last3.json()["passport"]["preferred_name"] == "Siti"
+    assert short_nric.status_code == 422
 
+    # Wrong NRIC and unregistered phone return identical 401 + message (no phone oracle).
     wrong_nric = client.post(
         "/api/passport/lookup",
         json={"phone": "9333 4444", "nric_last4": "000Z"},
@@ -97,7 +97,8 @@ def test_passport_lookup_requires_matching_phone_and_nric(
         json={"phone": "9888 9999", "nric_last4": "789C"},
     )
     assert wrong_nric.status_code == 401
-    assert missing_phone.status_code == 404
+    assert missing_phone.status_code == 401
+    assert wrong_nric.json()["detail"] == missing_phone.json()["detail"]
 
 
 def test_passport_progress_board_tracks_enrolment_attendance_and_approval(

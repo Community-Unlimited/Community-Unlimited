@@ -105,8 +105,8 @@ DECISION_SOURCE_VALUES = (
     "unknown",
 )
 
-_NRIC_PARTIAL_RE = re.compile(r"^\d{3}[A-Z]?$")
-_NRIC_LOOKUP_RE = re.compile(r"^\d{2,3}[A-Z]?$")
+_NRIC_PARTIAL_RE = re.compile(r"^\d{3}[A-Z]$")
+_NRIC_LOOKUP_RE = re.compile(r"^\d{3}[A-Z]$")
 
 
 class AvailabilityIn(BaseModel):
@@ -443,9 +443,9 @@ class PassportLookupRequest(BaseModel):
         cleaned = v.strip().upper().replace(" ", "")
         if len(cleaned) > 4:
             cleaned = cleaned[-4:]
-        if len(cleaned) < 3 or not _NRIC_LOOKUP_RE.match(cleaned):
+        if not _NRIC_LOOKUP_RE.match(cleaned):
             raise ValueError(
-                "Please enter the last 3 characters or last 3 digits & letter of your NRIC/FIN (e.g. 123A or 23A)"
+                "Please enter the last 4 characters (3 digits and letter) of your NRIC/FIN (e.g. 123A)"
             )
         return cleaned
 
@@ -526,9 +526,9 @@ class SessionFeedbackRequest(BaseModel):
         cleaned = v.strip().upper().replace(" ", "")
         if len(cleaned) > 4:
             cleaned = cleaned[-4:]
-        if len(cleaned) < 3 or not _NRIC_LOOKUP_RE.match(cleaned):
+        if not _NRIC_LOOKUP_RE.match(cleaned):
             raise ValueError(
-                "Please enter the last 3 characters or last 3 digits & letter of your NRIC/FIN (e.g. 123A or 23A)"
+                "Please enter the last 4 characters (3 digits and letter) of your NRIC/FIN (e.g. 123A)"
             )
         return cleaned
 

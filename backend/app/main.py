@@ -13,7 +13,7 @@ from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, PlainTextResponse
 
 from app import __version__
 from app.api import (
@@ -43,14 +43,17 @@ def create_app() -> FastAPI:
             "Community Unlimited's capacity engine. Coffee is the first use "
             "case; the product is the engine."
         ),
+        docs_url=None if settings.is_production else "/docs",
+        redoc_url=None if settings.is_production else "/redoc",
+        openapi_url=None if settings.is_production else "/openapi.json",
     )
 
     app.add_middleware(
         CORSMiddleware,
         allow_origins=settings.cors_origins,
         allow_credentials=True,
-        allow_methods=["*"],
-        allow_headers=["*"],
+        allow_methods=["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
+        allow_headers=["Authorization", "Content-Type"],
     )
 
     @app.middleware("http")
@@ -58,18 +61,46 @@ def create_app() -> FastAPI:
         request: Request, call_next: Callable[[Request], Awaitable[Response]]
     ) -> Response:
         response = await call_next(request)
+        path = request.url.path
         response.headers.setdefault("X-Content-Type-Options", "nosniff")
         response.headers.setdefault("X-Frame-Options", "DENY")
         response.headers.setdefault(
             "Referrer-Policy", "strict-origin-when-cross-origin"
         )
+        response.headers.setdefault(
+            "Permissions-Policy", "camera=(), microphone=(), geolocation=()"
+        )
+        response.headers.setdefault(
+            "X-Robots-Tag", "noindex, nofollow, noarchive, nosnippet"
+        )
+        if path.startswith("/api/") and path != "/api/health":
+            response.headers.setdefault("Cache-Control", "no-store, private")
+            response.headers.setdefault("Pragma", "no-cache")
+        if (
+            path != "/QA"
+            and not path.startswith("/QA/")
+            and path not in {"/docs", "/redoc", "/openapi.json"}
+        ):
+            response.headers.setdefault(
+                "Content-Security-Policy",
+                "default-src 'self'; "
+                "script-src 'self'; "
+                "style-src 'self' 'unsafe-inline'; "
+                "img-src 'self' data: https:; "
+                "font-src 'self' data:; "
+                "connect-src 'self' https:; "
+                "object-src 'none'; "
+                "frame-ancestors 'none'; "
+                "base-uri 'self'; "
+                "form-action 'self'",
+            )
         forwarded_proto = (
             request.headers.get("x-forwarded-proto", "")
             .split(",", 1)[0]
             .strip()
             .lower()
         )
-        if forwarded_proto == "https":
+        if forwarded_proto == "https" or request.url.scheme == "https":
             response.headers.setdefault(
                 "Strict-Transport-Security", "max-age=31536000; includeSubDomains"
             )
@@ -91,13 +122,24 @@ def create_app() -> FastAPI:
     if settings.whatsapp_provider == "fake":
         app.include_router(routes_dev.router)
 
+    @app.get("/robots.txt", include_in_schema=False)
+    def robots_txt() -> PlainTextResponse:
+        # Allow crawling on / so search engines fetch the X-Robots-Tag / meta
+        # noindex directives and de-index this app subdomain.
+        return PlainTextResponse(
+            "User-agent: *\nDisallow: /api/\nAllow: /\n",
+            media_type="text/plain; charset=utf-8",
+        )
+
     @app.get("/api/health", tags=["health"])
     def health() -> dict[str, object]:
-        return {
+        body: dict[str, object] = {
             "status": "ok",
             "version": __version__,
-            "whatsapp_provider": settings.whatsapp_provider,
         }
+        if not settings.is_production:
+            body["whatsapp_provider"] = settings.whatsapp_provider
+        return body
 
     _mount_spa(app, settings.static_dir)
     return app

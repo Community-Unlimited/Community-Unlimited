@@ -161,7 +161,7 @@ class Person(Base, TimestampMixin):
     )
 
     def __repr__(self) -> str:
-        return f"<Person {self.id} {self.preferred_name!r} {self.phone_e164}>"
+        return f"<Person id={self.id}>"
 
 
 class PersonInterest(Base):

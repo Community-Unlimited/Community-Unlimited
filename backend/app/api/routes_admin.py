@@ -8,7 +8,7 @@ from fastapi import APIRouter, Depends, Query
 from sqlalchemy import desc, or_, select
 
 from app.config import get_settings
-from app.deps import CurrentStaff, DbSession, require_roles
+from app.deps import CurrentStaff, DbSession, PII_READ_ROLES, require_roles
 from app.models import (
     STAFF_ROLES,
     Asset,
@@ -24,6 +24,7 @@ from app.schemas import (
     ProgrammeConfigOut,
     StaffUserOut,
 )
+from app.services import audit
 from app.services.calendar import (
     CNY_2027,
     FULL_ROLLOUT_TARGET,
@@ -40,39 +41,11 @@ from app.services.feedback import format_member_code
 
 router = APIRouter(prefix="/api", tags=["admin"])
 
-_SENSITIVE_DETAIL_KEYS = {
-    "password",
-    "password_hash",
-    "token",
-    "access_token",
-    "secret",
-    "api_key",
-    "nric_last4",
-    "health_notes",
-    "health_conditions",
-}
-
-
-def _redact_detail(detail: dict[str, Any] | None) -> dict[str, Any] | None:
-    if detail is None:
-        return None
-    sanitized: dict[str, Any] = {}
-    for k, v in detail.items():
-        if k.lower() in _SENSITIVE_DETAIL_KEYS or any(
-            secret in k.lower() for secret in ("secret", "token", "password")
-        ):
-            sanitized[k] = "[REDACTED]"
-        elif isinstance(v, dict):
-            sanitized[k] = _redact_detail(v)
-        else:
-            sanitized[k] = v
-    return sanitized
-
 
 @router.get("/search", response_model=GlobalSearchOut)
 def global_search(
     db: DbSession,
-    _user: CurrentStaff,
+    user: CurrentStaff,
     q: str = Query(default="", max_length=120),
     workspace: str = Query(default="kopinity"),
     include_test: bool = Query(default=False),
@@ -85,50 +58,51 @@ def global_search(
     pattern = f"%{cleaned}%"
     hits: list[GlobalSearchHit] = []
 
-    # 1. Members (name, ID CU-XXXX, phone, email)
-    person_stmt = select(Person)
-    if not include_test:
-        person_stmt = person_stmt.where(Person.is_test.is_(False))
+    # 1. Members (name, ID CU-XXXX, phone, email) — explicit allowlist
+    if user.role in PII_READ_ROLES:
+        person_stmt = select(Person)
+        if not include_test:
+            person_stmt = person_stmt.where(Person.is_test.is_(False))
 
-    # Support searching by "CU-0001" or numeric ID
-    numeric_id: int | None = None
-    upper = cleaned.upper()
-    if upper.startswith("CU-") and upper[3:].isdigit():
-        numeric_id = int(upper[3:])
-    elif cleaned.isdigit():
-        numeric_id = int(cleaned)
+        # Support searching by "CU-0001" or numeric ID
+        numeric_id: int | None = None
+        upper = cleaned.upper()
+        if upper.startswith("CU-") and upper[3:].isdigit():
+            numeric_id = int(upper[3:])
+        elif cleaned.isdigit():
+            numeric_id = int(cleaned)
 
-    conds = [
-        Person.preferred_name.ilike(pattern),
-        Person.full_name.ilike(pattern),
-        Person.phone_e164.ilike(pattern),
-        Person.email.ilike(pattern),
-        Person.home_zone.ilike(pattern),
-        Person.home_precinct.ilike(pattern),
-        Person.rank.ilike(pattern),
-    ]
-    if numeric_id is not None:
-        conds.append(Person.id == numeric_id)
+        conds = [
+            Person.preferred_name.ilike(pattern),
+            Person.full_name.ilike(pattern),
+            Person.phone_e164.ilike(pattern),
+            Person.email.ilike(pattern),
+            Person.home_zone.ilike(pattern),
+            Person.home_precinct.ilike(pattern),
+            Person.rank.ilike(pattern),
+        ]
+        if numeric_id is not None:
+            conds.append(Person.id == numeric_id)
 
-    badge_labels = {
-        "white": "White",
-        "green": "Emerald Green",
-        "gold": "Gold",
-        "platinum": "Platinum",
-        "black": "Black",
-        "purple": "Royal Purple",
-    }
-    for p in db.scalars(person_stmt.where(or_(*conds)).limit(8)):
-        hits.append(
-            GlobalSearchHit(
-                kind="member",
-                id=p.id,
-                title=p.preferred_name,
-                subtitle=f"{format_member_code(p.id)} · {p.home_precinct or p.home_zone or p.status}",
-                badge="Test" if p.is_test else f"{badge_labels.get(p.rank, p.rank)} badge",
-                path=f"/kopinity/members/{p.id}",
+        badge_labels = {
+            "white": "White",
+            "green": "Emerald Green",
+            "gold": "Gold",
+            "platinum": "Platinum",
+            "black": "Black",
+            "purple": "Royal Purple",
+        }
+        for p in db.scalars(person_stmt.where(or_(*conds)).limit(8)):
+            hits.append(
+                GlobalSearchHit(
+                    kind="member",
+                    id=p.id,
+                    title=p.preferred_name,
+                    subtitle=f"{format_member_code(p.id)} · {p.home_precinct or p.home_zone or p.status}",
+                    badge="Test" if p.is_test else f"{badge_labels.get(p.rank, p.rank)} badge",
+                    path=f"/kopinity/members/{p.id}",
+                )
             )
-        )
 
     # 2. Scheduled Events / Sessions
     for ev in db.scalars(
@@ -229,7 +203,7 @@ def list_audit_logs(
     out: list[AuditEventOut] = []
     for row in rows:
         item = AuditEventOut.model_validate(row)
-        item.detail = _redact_detail(item.detail)
+        item.detail = audit.redact_detail(item.detail)
         out.append(item)
     return out
 

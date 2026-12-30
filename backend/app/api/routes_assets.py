@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import select
 
-from app.deps import CurrentStaff, DbSession
-from app.models import Asset
+from app.deps import CurrentStaff, DbSession, require_roles
+from app.models import Asset, StaffUser
 from app.models.asset import READINESS_GATES
 from app.schemas import AssetGateUpdate, AssetOut
 from app.services import audit
@@ -38,7 +38,18 @@ def list_gates(_user: CurrentStaff) -> list[dict[str, str]]:
 
 @router.patch("/{asset_id}/gate", response_model=AssetOut)
 def set_gate(
-    asset_id: int, payload: AssetGateUpdate, db: DbSession, user: CurrentStaff
+    asset_id: int,
+    payload: AssetGateUpdate,
+    db: DbSession,
+    user: StaffUser = Depends(
+        require_roles(
+            "ops_admin",
+            "data_custodian",
+            "zone_coordinator",
+            "precinct_coordinator",
+            "asset_coordinator",
+        )
+    ),
 ) -> AssetOut:
     asset = db.get(Asset, asset_id)
     if asset is None:

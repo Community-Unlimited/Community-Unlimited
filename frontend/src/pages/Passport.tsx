@@ -16,7 +16,6 @@ import { Link, useLocation, useNavigate } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import kopinityLogoWhite from "../assets/kopinity-logo-white.png";
 import {
-  ApiError,
   getPassportToken,
   passportGet,
   passportPost,
@@ -217,9 +216,9 @@ export default function Passport() {
       return;
     }
     const cleanedNric = nricLast4.trim().toUpperCase().replace(/\s+/g, "");
-    if (cleanedNric.length < 3 || !/^\d{2,3}[A-Z]?$/.test(cleanedNric)) {
+    if (!/^\d{3}[A-Z]$/.test(cleanedNric)) {
       setError(
-        "Please enter the last 3 characters or last 3 digits & letter of your NRIC/FIN (e.g. 123A or 23A).",
+        "Please enter the last 4 characters (3 digits and letter) of your NRIC/FIN (e.g. 123A).",
       );
       return;
     }
@@ -240,17 +239,6 @@ export default function Passport() {
       setPhone("");
       setNricLast4("");
     } catch (err) {
-      if (err instanceof ApiError && err.status === 404) {
-        navigate("/register", {
-          state: {
-            prefillPhone: phone.trim(),
-            prefillNric: cleanedNric,
-            fromUnregistered: true,
-            returnTo: "/passport",
-          },
-        });
-        return;
-      }
       setError((err as Error).message);
     } finally {
       setBusy(false);
@@ -722,8 +710,7 @@ export default function Passport() {
           </h1>
           <p className="mt-2 text-cu-body leading-relaxed text-cu-body-text">
             Track your CB1–CB4 training stamps and upcoming sessions. New here?
-            Enter your details below and we&apos;ll bring you straight to
-            registration.
+            Use the Event Registration link below first.
           </p>
 
           <form onSubmit={handleLookup} noValidate className="mt-6 space-y-4">
@@ -742,7 +729,7 @@ export default function Passport() {
             </Field>
 
             <Field
-              label="Last 3–4 characters of NRIC"
+              label="Last 4 characters of NRIC (3 digits & letter)"
               required
               hint="Do not enter your full NRIC."
             >
@@ -752,7 +739,7 @@ export default function Passport() {
                 onChange={(e) => setNricLast4(e.target.value.toUpperCase())}
                 required
                 maxLength={4}
-                placeholder="e.g. 123A or 23A"
+                placeholder="e.g. 123A"
               />
             </Field>
 
@@ -767,8 +754,18 @@ export default function Passport() {
           </form>
 
           <p className="mt-6 border-t border-cu-line pt-4 text-xs leading-relaxed text-cu-body-text">
-            No password needed · Signed up via PA? Enter your mobile number and
-            NRIC above to register or open your passport.
+            No password needed · New to Kopinity or signed up via PA?{" "}
+            <Link
+              to="/register"
+              state={{
+                prefillPhone: phone.trim() || undefined,
+                prefillNric: nricLast4.trim().toUpperCase() || undefined,
+                returnTo: "/passport",
+              }}
+              className="font-bold text-cu-teal-ink underline underline-offset-4 hover:text-cu-emerald"
+            >
+              Complete Event Registration first →
+            </Link>
           </p>
         </div>
       </section>

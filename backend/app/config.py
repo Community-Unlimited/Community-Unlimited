@@ -60,6 +60,13 @@ class Settings(BaseSettings):
         validation_alias=AliasChoices("DATABASE_URL",),
     )
 
+    # Reverse proxy / rate-limit IP resolution.
+    # On Render directly, Render's edge appends the true client IP (1 hop).
+    # Behind Cloudflare -> Render, set CU_TRUSTED_PROXY_HOPS=2 (or enable
+    # CU_TRUST_CF_CONNECTING_IP=true ONLY if origin access is locked to Cloudflare).
+    trusted_proxy_hops: int = 1
+    trust_cf_connecting_ip: bool = False
+
     # Directory holding the compiled SPA. When set and present, the API serves
     # the frontend from the same origin — one service, no CORS. Unset locally,
     # where Vite serves the UI on :5173 and proxies /api here.

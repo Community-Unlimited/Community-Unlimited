@@ -1,4 +1,4 @@
-"""Public CB2 self-registration tests (CB1 approval gate, capacity/waitlist, dedupe)."""
+"""Public CB2 self-registration tests (CB1 approval gate, full-slot blocking, dedupe)."""
 
 from __future__ import annotations
 
@@ -247,7 +247,7 @@ def test_cb2_status_lists_only_upcoming_open_or_full_cb2_sessions(
         )
 
 
-def test_cb2_self_registration_books_seat_then_waitlists_and_prevents_duplicates(
+def test_cb2_self_registration_books_seat_blocks_full_session_and_prevents_duplicates(
     client: TestClient, auth, pathway
 ) -> None:
     cb2_a = _create_event(
@@ -319,38 +319,62 @@ def test_cb2_self_registration_books_seat_then_waitlists_and_prevents_duplicates
         == 409
     )
 
-    # Member 2 sees Cohort A is full and gets waitlisted automatically when picking it
+    # Member 2 sees Cohort A is full & unavailable; attempting to book it returns 409
     st2 = client.get("/api/passport/cb2/status", headers=h2).json()
     sess_by_id = {s["id"]: s for s in st2["sessions"]}
     assert sess_by_id[cb2_a["id"]]["is_full"] is True
     assert sess_by_id[cb2_a["id"]]["seats_available"] == 0
     assert sess_by_id[cb2_b["id"]]["is_full"] is False
+    assert sess_by_id[cb2_b["id"]]["seats_available"] == 5
 
-    res2 = client.post(
+    blocked_full = client.post(
         "/api/passport/cb2/register",
         json={"event_id": cb2_a["id"]},
         headers=h2,
     )
+    assert blocked_full.status_code == 409
+    assert "full" in blocked_full.json()["detail"].lower()
+
+    # Member 2 can book the open Cohort B session instead
+    res2 = client.post(
+        "/api/passport/cb2/register",
+        json={"event_id": cb2_b["id"]},
+        headers=h2,
+    )
     assert res2.status_code == 200, res2.text
     body2 = res2.json()
-    assert body2["enrollment"]["status"] == "waitlisted"
-    assert body2["enrollment"]["waitlisted"] is True
+    assert body2["enrollment"]["status"] == "registered"
+    assert body2["enrollment"]["waitlisted"] is False
+    assert body2["enrollment"]["event_id"] == cb2_b["id"]
 
-    # Academy roster reflects both members accurately with source="self"
-    roster = client.get(
+    # Cohort A roster stays strictly at 1 registered member (no waitlisted entry)
+    roster_a = client.get(
         f"/api/events/{cb2_a['id']}/enrollments", headers=auth
     ).json()
-    by_person = {e["person_id"]: e for e in roster}
-    assert by_person[reg1["person"]["id"]]["status"] == "registered"
-    assert by_person[reg1["person"]["id"]]["source"] == "self"
-    assert by_person[reg2["person"]["id"]]["status"] == "waitlisted"
-    assert by_person[reg2["person"]["id"]]["source"] == "self"
+    assert len(roster_a) == 1
+    assert roster_a[0]["person_id"] == reg1["person"]["id"]
+    assert roster_a[0]["status"] == "registered"
+    assert roster_a[0]["source"] == "self"
 
-    # Event stays capped at 1 seat taken
-    ev_after = client.get(f"/api/events/{cb2_a['id']}", headers=auth).json()
-    assert ev_after["status"] == "full"
-    assert ev_after["seats_taken"] == 1
-    assert ev_after["seats_available"] == 0
+    # Cohort B roster has Member 2 with 4 slots left
+    roster_b = client.get(
+        f"/api/events/{cb2_b['id']}/enrollments", headers=auth
+    ).json()
+    assert len(roster_b) == 1
+    assert roster_b[0]["person_id"] == reg2["person"]["id"]
+    assert roster_b[0]["status"] == "registered"
+    assert roster_b[0]["source"] == "self"
+
+    # Event A stays full at 1 seat taken; Event B has 4 seats left
+    ev_a_after = client.get(f"/api/events/{cb2_a['id']}", headers=auth).json()
+    assert ev_a_after["status"] == "full"
+    assert ev_a_after["seats_taken"] == 1
+    assert ev_a_after["seats_available"] == 0
+
+    ev_b_after = client.get(f"/api/events/{cb2_b['id']}", headers=auth).json()
+    assert ev_b_after["status"] == "open"
+    assert ev_b_after["seats_taken"] == 1
+    assert ev_b_after["seats_available"] == 4
 
 
 def test_cancelled_member_can_re_register_and_completed_cb2_member_is_blocked(
@@ -413,3 +437,141 @@ def test_cancelled_member_can_re_register_and_completed_cb2_member_is_blocked(
         "/api/passport/cb2/register", json={"event_id": cb2["id"]}, headers=h
     )
     assert blocked.status_code == 409
+
+
+def test_cb2_self_registration_sends_automatic_whatsapp_confirmation(
+    client: TestClient, auth, pathway, db, monkeypatch
+) -> None:
+    from sqlalchemy import select
+    from app.models import OutboundMessage, Person
+    from app.whatsapp.provider import SendResult, get_fake_provider
+
+    cb2 = _create_event(
+        client,
+        auth,
+        title="CB2: Crema Commander",
+        module_code="CB2",
+        days_from_now=21,
+        venue="BLCC Culinary Studio",
+    )
+
+    # 1. English member (even with legacy consent_whatsapp=False) receives EN seat confirmation
+    en_res = client.post(
+        "/api/register",
+        json={
+            "preferred_name": "Mei Ling",
+            "phone": "9666 1111",
+            "nric_last4": "666F",
+            "preferred_language": "en",
+            "interests": ["coffee"],
+            "consent_participation": True,
+            "consent_health_safety": True,
+            "consent_whatsapp": False,
+        },
+    )
+    assert en_res.status_code == 200, en_res.text
+    en_token = en_res.json()["passport_token"]
+    _complete_cb1_via_feedback(client, en_token)
+
+    get_fake_provider().clear()
+    book_en = client.post(
+        "/api/passport/cb2/register",
+        json={"event_id": cb2["id"]},
+        headers={"Authorization": f"Bearer {en_token}"},
+    )
+    assert book_en.status_code == 200, book_en.text
+    sent_en = get_fake_provider().sent
+    assert len(sent_en) == 1
+    assert sent_en[0]["to"] == "6596661111"
+    en_body = sent_en[0]["text"]["body"]
+    assert "Mei Ling" in en_body
+    assert "CB2: Crema Commander" in en_body
+    assert "has been confirmed" in en_body
+    assert "9:00 AM - 12:00 PM" in en_body
+    assert "BLCC Culinary Studio" in en_body
+
+    db_msg = db.scalar(
+        select(OutboundMessage).where(
+            OutboundMessage.person_id == en_res.json()["person"]["id"],
+            OutboundMessage.kind == "enrollment_confirmed",
+        )
+    )
+    assert db_msg is not None
+    assert db_msg.status == "sent"
+    assert db_msg.event_id == cb2["id"]
+
+    # 2. Chinese-preferred member receives ZH seat confirmation
+    zh_res = client.post(
+        "/api/register",
+        json={
+            "preferred_name": "Mdm Lim",
+            "phone": "9666 2222",
+            "nric_last4": "777G",
+            "preferred_language": "zh",
+            "interests": ["coffee"],
+            "consent_participation": True,
+            "consent_health_safety": True,
+            "consent_whatsapp": True,
+        },
+    )
+    assert zh_res.status_code == 200, zh_res.text
+    zh_token = zh_res.json()["passport_token"]
+    _complete_cb1_via_feedback(client, zh_token)
+
+    get_fake_provider().clear()
+    book_zh = client.post(
+        "/api/passport/cb2/register",
+        json={"event_id": cb2["id"]},
+        headers={"Authorization": f"Bearer {zh_token}"},
+    )
+    assert book_zh.status_code == 200, book_zh.text
+    sent_zh = get_fake_provider().sent
+    assert len(sent_zh) == 1
+    zh_body = sent_zh[0]["text"]["body"]
+    assert "Mdm Lim 您好" in zh_body
+    assert "名额已确认" in zh_body
+    assert "CB2: Crema Commander" in zh_body
+    assert "9:00 AM - 12:00 PM" in zh_body
+
+    # 3. QA/test member does NOT send WhatsApp
+    qa_reg = _register_member(client, name="QA User", phone="9666 3333", nric_last4="888H")
+    qa_person = db.get(Person, qa_reg["person"]["id"])
+    assert qa_person is not None
+    qa_person.is_test = True
+    db.commit()
+    _complete_cb1_via_feedback(client, qa_reg["passport_token"])
+
+    get_fake_provider().clear()
+    book_qa = client.post(
+        "/api/passport/cb2/register",
+        json={"event_id": cb2["id"]},
+        headers={"Authorization": f"Bearer {qa_reg['passport_token']}"},
+    )
+    assert book_qa.status_code == 200, book_qa.text
+    assert get_fake_provider().sent == []
+
+    # 4. WhatsApp send failure never breaks the member's booking
+    fail_reg = _register_member(client, name="Resilient", phone="9666 4444", nric_last4="999J")
+    _complete_cb1_via_feedback(client, fail_reg["passport_token"])
+    monkeypatch.setattr(
+        get_fake_provider(),
+        "send",
+        lambda _payload: SendResult(ok=False, error="bridge offline"),
+    )
+    book_fail = client.post(
+        "/api/passport/cb2/register",
+        json={"event_id": cb2["id"]},
+        headers={"Authorization": f"Bearer {fail_reg['passport_token']}"},
+    )
+    assert book_fail.status_code == 200, book_fail.text
+    assert book_fail.json()["enrollment"]["status"] == "registered"
+
+    failed_msg = db.scalar(
+        select(OutboundMessage).where(
+            OutboundMessage.person_id == fail_reg["person"]["id"],
+            OutboundMessage.kind == "enrollment_confirmed",
+        )
+    )
+    assert failed_msg is not None
+    assert failed_msg.status == "failed"
+    assert failed_msg.error == "bridge offline"

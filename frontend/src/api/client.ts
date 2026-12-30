@@ -108,6 +108,32 @@ export const patch = <T,>(path: string, body?: unknown) =>
 export const del = <T,>(path: string) => api<T>(path, { method: "DELETE" });
 
 /**
+ * Unauthenticated helper for public endpoints (such as /api/register) so
+ * submitting a public form never attaches or clears a staff session token.
+ */
+export async function publicPost<T>(path: string, body?: unknown): Promise<T> {
+  const response = await fetch(`${API_BASE}${path}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  if (!response.ok) {
+    let parsed: unknown = null;
+    try {
+      parsed = await response.json();
+    } catch {
+      /* non-JSON error body */
+    }
+    throw new ApiError(
+      response.status,
+      readDetail(parsed, `Request failed (${response.status})`),
+    );
+  }
+  if (response.status === 204) return undefined as T;
+  return (await response.json()) as T;
+}
+
+/**
  * Separate fetch helper for resident-facing Passport & Feedback endpoints.
  * Uses only the scoped member passport token so staff sessions are never
  * mixed with or cleared by resident flows.

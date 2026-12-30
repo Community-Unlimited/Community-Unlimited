@@ -4,13 +4,13 @@ from __future__ import annotations
 
 from typing import Literal
 
-from fastapi import APIRouter, HTTPException, Query, Response, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from sqlalchemy import delete, desc, or_, select, update
 from sqlalchemy.orm import selectinload
 
 from app.api.routes_public import create_person
 from app.api.routes_tasks import lock_task, serialize_task
-from app.deps import CurrentStaff, DbSession
+from app.deps import CurrentStaff, DbSession, PII_READ_ROLES, require_roles
 from app.models import (
     ACTIVE_TASK_STATUSES,
     MEMBER_RANKS,
@@ -61,13 +61,16 @@ from app.services.qualification import COMMUNITY_BARISTA, evaluate_tier
 
 router = APIRouter(prefix="/api/people", tags=["people"])
 
-_EDIT_ROLES = {
-    "ops_admin",
-    "data_custodian",
-    "zone_coordinator",
-    "precinct_coordinator",
-    "asset_coordinator",
-    "trainer",
+_PII_READ_ROLES = PII_READ_ROLES
+
+_EDIT_ROLES = set(PII_READ_ROLES)
+
+_SENSITIVE_UPDATE_FIELDS = {
+    "nric_last4",
+    "health_notes",
+    "health_conditions",
+    "emergency_contact_name",
+    "emergency_contact_phone",
 }
 
 _RANK_ADMIN_ROLES = {"ops_admin"}
@@ -128,7 +131,7 @@ def _has_whatsapp_consent(person: Person) -> bool:
 @router.get("", response_model=list[PersonDetailOut])
 def list_people(
     db: DbSession,
-    _user: CurrentStaff,
+    _user: StaffUser = Depends(require_roles(*_PII_READ_ROLES)),
     search: str | None = None,
     deployable: bool | None = None,
     rank: MemberRank | None = Query(
@@ -219,7 +222,11 @@ def list_people(
 
 
 @router.get("/{person_id}", response_model=PersonDetailOut)
-def get_person(person_id: int, db: DbSession, _user: CurrentStaff) -> PersonDetailOut:
+def get_person(
+    person_id: int,
+    db: DbSession,
+    _user: StaffUser = Depends(require_roles(*_PII_READ_ROLES)),
+) -> PersonDetailOut:
     person = db.get(Person, person_id)
     if person is None:
         raise HTTPException(status_code=404, detail="person not found")
@@ -228,7 +235,9 @@ def get_person(person_id: int, db: DbSession, _user: CurrentStaff) -> PersonDeta
 
 @router.get("/{person_id}/profile", response_model=Member360Out)
 def get_member_360(
-    person_id: int, db: DbSession, _user: CurrentStaff
+    person_id: int,
+    db: DbSession,
+    _user: StaffUser = Depends(require_roles(*_PII_READ_ROLES)),
 ) -> Member360Out:
     """Single authoritative Member 360° profile aggregating registration, consent,
     CB1–CB7 qualifications, sessions/RSVPs, feedback, outreach, tasks, and audit."""
@@ -431,6 +440,12 @@ def get_member_360(
         )
     )
 
+    audit_out: list[AuditEventOut] = []
+    for row in audit_rows:
+        item = AuditEventOut.model_validate(row)
+        item.detail = audit.redact_detail(item.detail)
+        audit_out.append(item)
+
     return Member360Out(
         person=detail,
         member_code=format_member_code(person.id),
@@ -441,7 +456,7 @@ def get_member_360(
         contact_logs=contact_logs_out,
         outbound_messages=outbound_out,
         tasks=tasks_out,
-        audit_events=[AuditEventOut.model_validate(a) for a in audit_rows],
+        audit_events=audit_out,
     )
 
 
@@ -469,7 +484,10 @@ def update_person(
         if isinstance(value, str):
             value = value.strip() or None if field != "preferred_name" else value.strip()
         if old_val != value:
-            changes[field] = {"old": old_val, "new": value}
+            if field in _SENSITIVE_UPDATE_FIELDS:
+                changes[field] = "[REDACTED]"
+            else:
+                changes[field] = {"old": old_val, "new": value}
             setattr(person, field, value)
 
     if changes:
@@ -702,7 +720,9 @@ def bulk_update_ranks(
 
 @router.get("/{person_id}/contacts", response_model=list[ContactLogOut])
 def list_person_contacts(
-    person_id: int, db: DbSession, _user: CurrentStaff
+    person_id: int,
+    db: DbSession,
+    _user: StaffUser = Depends(require_roles(*_PII_READ_ROLES)),
 ) -> list[ContactLogOut]:
     if db.get(Person, person_id) is None:
         raise HTTPException(status_code=404, detail="person not found")
@@ -795,7 +815,9 @@ def record_person_contact(
 
 @router.post("", response_model=PersonDetailOut, status_code=status.HTTP_201_CREATED)
 def register_on_behalf(
-    payload: RegistrationRequest, db: DbSession, user: CurrentStaff
+    payload: RegistrationRequest,
+    db: DbSession,
+    user: StaffUser = Depends(require_roles(*_PII_READ_ROLES)),
 ) -> PersonDetailOut:
     """18: assisted registration - staff registering someone who is present."""
     existing = db.scalar(select(Person).where(Person.phone_e164 == payload.phone))
@@ -820,7 +842,7 @@ def register_on_behalf(
 def set_disciple_status(
     person_id: int,
     db: DbSession,
-    _user: CurrentStaff,
+    _user: StaffUser = Depends(require_roles(*_PII_READ_ROLES)),
     disciple_status: str | None = None,
     target_next_level: str | None = None,
 ) -> PersonDetailOut:
@@ -842,7 +864,7 @@ def set_disciple_status(
 @router.get("-summary/pipeline")
 def pipeline_summary(
     db: DbSession,
-    _user: CurrentStaff,
+    user: CurrentStaff,
     include_test: bool = Query(default=False),
 ) -> dict[str, object]:
     """16 View 3: the funnel, plus the non-linear 'missing module' cut."""
@@ -853,6 +875,7 @@ def pipeline_summary(
     included_ids = {p.id for p in people}
     counts: dict[str, int] = {}
     missing_one: list[dict[str, object]] = []
+    allow_member_names = user.role in _PII_READ_ROLES
 
     for person in people:
         tier = evaluate_tier(db, person)
@@ -860,7 +883,7 @@ def pipeline_summary(
             counts[code] = counts.get(code, 0) + 1
         for code in tier.leadership_held:
             counts[code] = counts.get(code, 0) + 1
-        if len(tier.core_missing) == 1:
+        if len(tier.core_missing) == 1 and allow_member_names:
             missing_one.append(
                 {
                     "person_id": person.id,

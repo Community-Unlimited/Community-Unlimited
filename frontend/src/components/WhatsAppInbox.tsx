@@ -132,6 +132,10 @@ function kindCaption(msg: WhatsAppChatMessage): string | null {
         : "Event Invite Poll";
     case "event_update":
       return msg.event_title ? `Event Update · ${msg.event_title}` : "Event Update";
+    case "enrollment_confirmed":
+      return msg.event_title
+        ? `Seat Confirmation · ${msg.event_title}`
+        : "Seat Confirmation";
     case "event_cancelled":
       return "Event Cancellation";
     case "phone_sync":

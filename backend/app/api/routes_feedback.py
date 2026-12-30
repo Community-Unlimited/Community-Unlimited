@@ -7,12 +7,12 @@ are pushed below every keen respondent.
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Query
+from fastapi import APIRouter, Depends, Query
 from sqlalchemy import select
 from sqlalchemy.orm import selectinload
 
-from app.deps import CurrentStaff, DbSession
-from app.models import Person, ScheduledEvent, SessionFeedback
+from app.deps import CurrentStaff, DbSession, PII_READ_ROLES, require_roles
+from app.models import Person, ScheduledEvent, SessionFeedback, StaffUser
 from app.schemas import (
     CB1AnalyticsOut,
     FeedbackModuleCountOut,
@@ -40,7 +40,7 @@ def _has_whatsapp_consent(person: Person) -> bool:
 @router.get("", response_model=FeedbackQueueResponse)
 def list_feedback_queue(
     db: DbSession,
-    _user: CurrentStaff,
+    _user: StaffUser = Depends(require_roles(*PII_READ_ROLES)),
     module_code: str | None = Query(
         default=None,
         description="Filter by session completed, e.g. CB1 or CB2",
@@ -186,8 +186,12 @@ def list_feedback_queue(
 @router.get("/analytics", response_model=CB1AnalyticsOut)
 def get_cb1_analytics(
     db: DbSession,
-    _user: CurrentStaff,
+    user: CurrentStaff,
     include_test: bool = Query(default=False),
 ) -> CB1AnalyticsOut:
     """Section 07: aggregate CB1 cohort & campaign channel intelligence."""
-    return build_cb1_analytics(db, include_test=include_test)
+    return build_cb1_analytics(
+        db,
+        include_test=include_test,
+        include_free_text=user.role in PII_READ_ROLES,
+    )

@@ -26,6 +26,16 @@ ADMIN_PASSWORD = "test-password"
 
 
 @pytest.fixture(autouse=True)
+def reset_rate_limiter():
+    """Ensure rate-limit and lockout buckets start clean for every test."""
+    from app.rate_limit import rate_limiter
+
+    rate_limiter.reset()
+    yield
+    rate_limiter.reset()
+
+
+@pytest.fixture(autouse=True)
 def force_fake_provider(monkeypatch):
     """Pin the fake provider for every test, whatever .env says.
 

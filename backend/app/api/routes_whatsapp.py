@@ -9,18 +9,19 @@ Transports:
 
 from __future__ import annotations
 
+import hmac
 import json
 import uuid
 from datetime import datetime, timezone
 from typing import Any, Literal
 
-from fastapi import APIRouter, HTTPException, Query, Request, Response, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 from pydantic import BaseModel, Field
 from sqlalchemy import asc, desc, func, select
 from sqlalchemy.orm import selectinload
 
 from app.config import get_settings
-from app.deps import CurrentStaff, DbSession
+from app.deps import DbSession, require_roles
 from app.models import (
     ContactLog,
     EventAcknowledgment,
@@ -28,6 +29,7 @@ from app.models import (
     OutboundMessage,
     Person,
     ScheduledEvent,
+    StaffUser,
     utcnow,
 )
 from app.models.messaging import ACK_MAYBE, ACK_NO, ACK_PAYLOADS, ACK_YES
@@ -121,8 +123,19 @@ def _render_inbound_display(msg: InboundMessage) -> tuple[str, str | None]:
 # ---------------------------------------------------------------------------
 
 
+_WHATSAPP_INBOX_ROLES = (
+    "ops_admin",
+    "data_custodian",
+    "zone_coordinator",
+    "precinct_coordinator",
+)
+_WHATSAPP_DEVICE_ADMIN_ROLES = ("ops_admin", "data_custodian")
+
+
 @router.get("/admin/status")
-def get_whatsapp_admin_status(user: CurrentStaff) -> dict[str, Any]:
+def get_whatsapp_admin_status(
+    user: StaffUser = Depends(require_roles(*_WHATSAPP_INBOX_ROLES)),
+) -> dict[str, Any]:
     """Fetch live status of the WhatsApp session from the active bridge."""
     provider = get_settings().whatsapp_provider
     if provider != "oracle":
@@ -137,11 +150,16 @@ def get_whatsapp_admin_status(user: CurrentStaff) -> dict[str, Any]:
             "pollSupport": provider in ("fake", "waha"),
         }
     client = OracleWhatsAppClient()
-    return client.get_status()
+    result = client.get_status()
+    if user.role not in _WHATSAPP_DEVICE_ADMIN_ROLES:
+        result.pop("qrDataUrl", None)
+    return result
 
 
 @router.post("/admin/connect")
-def connect_whatsapp_admin(user: CurrentStaff) -> dict[str, Any]:
+def connect_whatsapp_admin(
+    user: StaffUser = Depends(require_roles(*_WHATSAPP_DEVICE_ADMIN_ROLES)),
+) -> dict[str, Any]:
     """Start the WhatsApp session or request a fresh pairing QR code."""
     if get_settings().whatsapp_provider != "oracle":
         raise HTTPException(
@@ -152,7 +170,9 @@ def connect_whatsapp_admin(user: CurrentStaff) -> dict[str, Any]:
 
 
 @router.post("/admin/disconnect")
-def disconnect_whatsapp_admin(user: CurrentStaff) -> dict[str, Any]:
+def disconnect_whatsapp_admin(
+    user: StaffUser = Depends(require_roles(*_WHATSAPP_DEVICE_ADMIN_ROLES)),
+) -> dict[str, Any]:
     """Disconnect session and remove profile to link a new WhatsApp account."""
     if get_settings().whatsapp_provider != "oracle":
         raise HTTPException(
@@ -168,7 +188,9 @@ def disconnect_whatsapp_admin(user: CurrentStaff) -> dict[str, Any]:
 
 
 @router.get("/admin/labels")
-def get_whatsapp_business_labels(_user: CurrentStaff) -> dict[str, Any]:
+def get_whatsapp_business_labels(
+    _user: StaffUser = Depends(require_roles(*_WHATSAPP_INBOX_ROLES)),
+) -> dict[str, Any]:
     """List synced WhatsApp Business labels and chat-to-label mappings."""
     if get_settings().whatsapp_provider != "oracle":
         return {
@@ -182,7 +204,9 @@ def get_whatsapp_business_labels(_user: CurrentStaff) -> dict[str, Any]:
 
 @router.post("/admin/labels")
 def create_whatsapp_business_label(
-    body: CreateLabelRequest, user: CurrentStaff, db: DbSession
+    body: CreateLabelRequest,
+    db: DbSession,
+    user: StaffUser = Depends(require_roles(*_WHATSAPP_INBOX_ROLES)),
 ) -> dict[str, Any]:
     """Create a new WhatsApp Business label on the connected account."""
     if get_settings().whatsapp_provider != "oracle":
@@ -209,8 +233,8 @@ def create_whatsapp_business_label(
 def update_conversation_label(
     person_id: int,
     body: ChatLabelRequest,
-    user: CurrentStaff,
     db: DbSession,
+    user: StaffUser = Depends(require_roles(*_WHATSAPP_INBOX_ROLES)),
 ) -> dict[str, Any]:
     """Add or remove a WhatsApp Business label on a member's WhatsApp chat."""
     if get_settings().whatsapp_provider != "oracle":
@@ -243,7 +267,7 @@ def update_conversation_label(
 @router.get("/admin/conversations")
 def list_whatsapp_conversations(
     db: DbSession,
-    _user: CurrentStaff,
+    _user: StaffUser = Depends(require_roles(*_WHATSAPP_INBOX_ROLES)),
     q: str = Query(default="", max_length=120),
     include_labels: bool = Query(default=True),
 ) -> dict[str, Any]:
@@ -447,7 +471,7 @@ def list_whatsapp_conversations(
 def get_whatsapp_conversation_thread(
     conversation_key: str,
     db: DbSession,
-    _user: CurrentStaff,
+    _user: StaffUser = Depends(require_roles(*_WHATSAPP_INBOX_ROLES)),
     limit: int = Query(default=200, ge=1, le=500),
 ) -> dict[str, Any]:
     """Chronological chat timeline (outbound + inbound bubbles) for one contact."""
@@ -629,7 +653,7 @@ def send_direct_whatsapp_message(
     person_id: int,
     body: DirectMessageRequest,
     db: DbSession,
-    user: CurrentStaff,
+    user: StaffUser = Depends(require_roles(*_WHATSAPP_INBOX_ROLES)),
 ) -> dict[str, Any]:
     """Send a 1-to-1 coordinator WhatsApp message from the CU-OS Chat Inbox."""
     text = body.text.strip()
@@ -718,7 +742,7 @@ def send_direct_whatsapp_message(
 @router.get("/admin/messages")
 def get_communications_activity(
     db: DbSession,
-    _user: CurrentStaff,
+    _user: StaffUser = Depends(require_roles(*_WHATSAPP_INBOX_ROLES)),
     limit: int = Query(default=50, ge=1, le=200),
 ) -> dict[str, Any]:
     """Authoritative delivery status, RSVP responses, and manual contact logs."""
@@ -851,10 +875,20 @@ def get_communications_activity(
 def verify_webhook(request: Request) -> Response:
     """Meta's subscription handshake."""
     settings = get_settings()
+    if settings.is_production and (
+        not settings.whatsapp_verify_token
+        or settings.whatsapp_verify_token == "cu-os-verify"
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="WhatsApp verify token is not configured",
+        )
     params = request.query_params
     if (
         params.get("hub.mode") == "subscribe"
-        and params.get("hub.verify_token") == settings.whatsapp_verify_token
+        and hmac.compare_digest(
+            params.get("hub.verify_token") or "", settings.whatsapp_verify_token
+        )
     ):
         return Response(content=params.get("hub.challenge", ""), media_type="text/plain")
     raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="verification failed")
@@ -1051,8 +1085,9 @@ async def receive_open_whatsapp_webhook(
             request.headers.get("X-Webhook-Secret")
             or request.headers.get("X-Api-Key")
             or request.query_params.get("secret")
+            or ""
         )
-        if provided != settings.openwa_webhook_secret:
+        if not hmac.compare_digest(provided, settings.openwa_webhook_secret):
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED, detail="bad webhook secret"
             )

@@ -15,7 +15,7 @@ import { useRef, useState } from "react";
 import { Link, useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
 import { ATTRIBUTION_SOURCE_OPTIONS } from "../api/attribution";
-import { post, setPassportToken } from "../api/client";
+import { publicPost, setPassportToken } from "../api/client";
 import type { Person, Tier } from "../api/types";
 import { Brand } from "../App";
 import { ArrowRightIcon } from "../components/icons";
@@ -286,8 +286,8 @@ export default function Register() {
       return "Please enter your preferred name so we know what to call you.";
     }
     const cleanedNric = nricLast4.trim().toUpperCase().replace(/\s+/g, "");
-    if (!/^\d{3}[A-Z]?$/.test(cleanedNric)) {
-      return "Please enter the last 3 digits and letter of your NRIC/FIN (for example: 123A).";
+    if (!/^\d{3}[A-Z]$/.test(cleanedNric)) {
+      return "Please enter the last 4 characters (3 digits and letter) of your NRIC/FIN (for example: 123A).";
     }
     if (!phone.trim()) {
       return "Please enter your mobile number so we can send you session updates.";
@@ -440,7 +440,7 @@ export default function Register() {
 
     setBusy(true);
     try {
-      const result = await post<RegistrationResult>("/api/register", {
+      const result = await publicPost<RegistrationResult>("/api/register", {
         preferred_name: name,
         full_name: fullName.trim() || null,
         nric_last4: cleanedNric,

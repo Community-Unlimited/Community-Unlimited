@@ -11,12 +11,17 @@ import hmac
 from datetime import datetime
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from fastapi.security import HTTPAuthorizationCredentials
 from sqlalchemy import select, update
 
 from app.deps import CurrentPassportPerson, DbSession, bearer
 from app.models import Enrollment, Module, Person, ScheduledEvent, SessionFeedback, utcnow
+from app.rate_limit import (
+    check_passport_attempt,
+    record_passport_failure,
+    record_passport_success,
+)
 from app.schemas import (
     CB2EligibilityOut,
     CB2EnrollmentSummaryOut,
@@ -44,59 +49,52 @@ from app.services.feedback import (
     resolve_next_module,
 )
 from app.services.qualification import award_from_feedback, evaluate_tier
+from app.whatsapp import outbox
 
 router = APIRouter(prefix="/api/passport", tags=["passport"])
 
 _CB2_BOOKABLE_EVENT_STATUSES = ("open", "full", "waitlist")
 _CB2_ACTIVE_ENROLLMENT_STATUSES = ("registered", "confirmed", "waitlisted", "invited")
 
-_NOT_REGISTERED_DETAIL = (
-    "We didn't find this mobile number in Kopinity yet. "
-    "Please complete the quick event registration first."
-)
-
-_NRIC_MISMATCH_DETAIL = (
-    "The NRIC characters didn't match our record for this mobile number. "
-    "Please double-check and try again."
+_VERIFICATION_FAILED_DETAIL = (
+    "We couldn't verify those details. Please check your mobile number and "
+    "the last 4 characters of your NRIC (3 digits and letter, e.g. 123A), "
+    "or register first if you're new to Kopinity."
 )
 
 
 def _verify_person_credentials(
-    db: DbSession, phone_e164: str, nric_last4: str
+    request: Request, db: DbSession, phone_e164: str, nric_last4: str
 ) -> Person:
+    phone_fail_key, ip_fail_key = check_passport_attempt(request, phone_e164)
     person = db.scalar(select(Person).where(Person.phone_e164 == phone_e164))
-    if person is None:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=_NOT_REGISTERED_DETAIL,
-        )
-    if not person.nric_last4:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail=_NRIC_MISMATCH_DETAIL,
-        )
-    stored = person.nric_last4.strip().upper()
     supplied = nric_last4.strip().upper()
-    exact_match = hmac.compare_digest(stored, supplied)
-    suffix_match = (
-        len(supplied) == 3
-        and len(stored) == 4
-        and hmac.compare_digest(stored[-3:], supplied)
-    )
-    if not (exact_match or suffix_match):
+
+    # Always execute a constant-time comparison and return the exact same 401
+    # error regardless of whether the mobile number is registered or the NRIC
+    # did not match — preventing phone-number enumeration.
+    stored = (person.nric_last4 or "").strip().upper() if person is not None else ""
+    valid_stored = len(stored) == 4
+    candidate = stored if valid_stored else "000A"
+    matched = hmac.compare_digest(candidate, supplied) and valid_stored and person is not None
+
+    if not matched:
+        record_passport_failure(phone_fail_key, ip_fail_key)
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail=_NRIC_MISMATCH_DETAIL,
+            detail=_VERIFICATION_FAILED_DETAIL,
         )
+
+    record_passport_success(phone_fail_key)
     return person
 
 
 @router.post("/lookup", response_model=PassportLookupResponse)
 def lookup_passport(
-    payload: PassportLookupRequest, db: DbSession
+    payload: PassportLookupRequest, request: Request, db: DbSession
 ) -> PassportLookupResponse:
-    """Unlock a member's Kopinity Passport using mobile number + NRIC last 4."""
-    person = _verify_person_credentials(db, payload.phone, payload.nric_last4)
+    """Unlock a member's Kopinity Passport using mobile number + full NRIC last 4."""
+    person = _verify_person_credentials(request, db, payload.phone, payload.nric_last4)
     token = create_passport_token(person.id)
     return PassportLookupResponse(
         passport_token=token,
@@ -116,7 +114,11 @@ def get_my_passport(
 def get_public_event_info(event_id: int, db: DbSession) -> PublicEventInfoOut:
     """Non-PII session metadata for QR post-session feedback links."""
     event = db.get(ScheduledEvent, event_id)
-    if event is None:
+    if (
+        event is None
+        or event.kind not in ("training", "community")
+        or event.status in ("draft", "cancelled")
+    ):
         raise HTTPException(status_code=404, detail="session not found")
 
     mod_code = event.module.code if event.module else "COMMUNITY"
@@ -145,6 +147,7 @@ def get_public_event_info(event_id: int, db: DbSession) -> PublicEventInfoOut:
 @router.post("/feedback", response_model=SessionFeedbackResponse)
 def submit_session_feedback(
     payload: SessionFeedbackRequest,
+    request: Request,
     db: DbSession,
     credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer)] = None,
 ) -> SessionFeedbackResponse:
@@ -165,11 +168,11 @@ def submit_session_feedback(
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
                 detail=(
-                    "Please enter your registered mobile number and last 3 characters "
-                    "of your NRIC so we can link your feedback to your passport."
+                    "Please enter your registered mobile number and last 4 characters "
+                    "of your NRIC (3 digits and letter, e.g. 123A) so we can link your feedback to your passport."
                 ),
             )
-        person = _verify_person_credentials(db, payload.phone, payload.nric_last4)
+        person = _verify_person_credentials(request, db, payload.phone, payload.nric_last4)
 
     module_code = payload.module_code.upper()
     event: ScheduledEvent | None = None
@@ -472,7 +475,8 @@ def _list_open_cb2_sessions(
             seats_available=ev.seats_available,
             is_full=ev.status == "waitlist" or ev.seats_available <= 0,
             status=ev.status,
-            notes=ev.notes,
+            # Never expose internal staff notes to members on public CB2 listing.
+            notes=None,
         )
         for ev in events
     ]
@@ -549,14 +553,19 @@ def get_cb2_registration_status(
         state = "eligible"
         eligible = True
         sessions = _list_open_cb2_sessions(db, now)
-        message = (
-            "Choose a CB2 session below to book your seat."
-            if sessions
-            else (
+        has_open_sessions = any(not s.is_full for s in sessions)
+        if has_open_sessions:
+            message = "Choose an available CB2 session below to book your slot."
+        elif sessions:
+            message = (
+                "All upcoming CB2 sessions are currently full — "
+                "we'll let you know as soon as new dates open."
+            )
+        else:
+            message = (
                 "You're eligible for CB2! No upcoming CB2 dates are open for "
                 "booking right now — we'll let you know as soon as new dates open."
             )
-        )
 
     return CB2EligibilityOut(
         person_id=person.id,
@@ -585,8 +594,8 @@ def register_for_cb2(
 ) -> CB2RegisterResponse:
     """Self-register an eligible member (approved CB1) into a scheduled CB2 session.
 
-    Enforces locked 10-seat capacity atomically; full sessions place the member
-    on the waitlist rather than overbooking.
+    Enforces locked capacity atomically; full sessions are unavailable and
+    refused with 409 Conflict rather than waitlisted or overbooked.
     """
     now = utcnow()
     tier = evaluate_tier(db, person)
@@ -635,6 +644,12 @@ def register_for_cb2(
             detail="This CB2 session has already started or ended.",
         )
 
+    if event.status in ("full", "waitlist") or event.seats_taken >= event.capacity:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="This CB2 session is full and no longer available. Please choose another available session.",
+        )
+
     active_enr = _find_active_cb2_enrollment(db, person.id, now)
     if active_enr is not None:
         if active_enr.event_id == event.id:
@@ -657,8 +672,7 @@ def register_for_cb2(
         )
     )
 
-    waitlisted = event.status == "waitlist" or event.seats_taken >= event.capacity
-    new_status = "waitlisted" if waitlisted else "registered"
+    new_status = "registered"
     clean_notes = (payload.notes or "").strip() or None
 
     if existing_on_event is not None:
@@ -702,11 +716,12 @@ def register_for_cb2(
     db.commit()
     db.refresh(enrollment)
 
+    if enrollment.status in ("registered", "confirmed"):
+        outbox.send_enrollment_confirmation(db, event, person)
+
     message = (
-        f"This CB2 session is currently full, so we've added you to the waitlist for {event.title}. "
-        "Our Kopinity team will reach out if a seat opens up."
-        if waitlisted
-        else f"You're booked for CB2! We've saved your seat for {event.title} and updated your Kopinity Passport."
+        f"You're booked for CB2! We've saved your seat for {event.title} "
+        "and updated your Kopinity Passport."
     )
 
     return CB2RegisterResponse(

@@ -337,7 +337,9 @@ def build_passport(db: Session, person: Person) -> PassportOut:
     )
 
 
-def build_cb1_analytics(db: Session, *, include_test: bool = False) -> CB1AnalyticsOut:
+def build_cb1_analytics(
+    db: Session, *, include_test: bool = False, include_free_text: bool = True
+) -> CB1AnalyticsOut:
     """Section 07: aggregate CB1 cohort & channel intelligence.
 
     Reports interest separately from actual outcomes, keeps self-reported first
@@ -437,7 +439,11 @@ def build_cb1_analytics(db: Session, *, include_test: bool = False) -> CB1Analyt
             code=code,
             label=IMPROVEMENT_LABELS.get(code, code),
             count=count,
-            other_notes=improvement_others if code == "something_else" else [],
+            other_notes=(
+                improvement_others
+                if include_free_text and code == "something_else"
+                else []
+            ),
         )
         for code, count in sorted(
             improvement_counts.items(), key=lambda kv: (-kv[1], kv[0])

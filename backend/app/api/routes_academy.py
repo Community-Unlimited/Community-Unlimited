@@ -4,11 +4,11 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from fastapi import APIRouter, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import delete, func, select, update
 
 from app.config import get_settings
-from app.deps import CurrentStaff, DbSession
+from app.deps import CurrentStaff, DbSession, require_roles
 from app.models import (
     Enrollment,
     EventAcknowledgment,
@@ -18,6 +18,7 @@ from app.models import (
     Person,
     Qualification,
     ScheduledEvent,
+    StaffUser,
     utcnow,
 )
 from app.models.academy import SEAT_HOLDING_STATUSES
@@ -48,6 +49,19 @@ router = APIRouter(prefix="/api", tags=["academy"])
 
 _SENT_MESSAGE_STATUSES = ("sent", "delivered", "read")
 _INVITE_EXCLUDED_STATUSES = ("cancelled", "no_show", "waitlisted")
+_ACADEMY_OPS_ROLES = (
+    "ops_admin",
+    "data_custodian",
+    "zone_coordinator",
+    "precinct_coordinator",
+    "trainer",
+)
+_ACADEMY_ADMIN_ROLES = (
+    "ops_admin",
+    "data_custodian",
+    "zone_coordinator",
+    "precinct_coordinator",
+)
 
 
 def _lock_event(db: DbSession, event_id: int) -> ScheduledEvent:
@@ -196,7 +210,11 @@ def get_event(event_id: int, db: DbSession, _user: CurrentStaff) -> EventOut:
 
 
 @router.post("/events", response_model=EventOut, status_code=status.HTTP_201_CREATED)
-def create_event(payload: EventCreate, db: DbSession, user: CurrentStaff) -> EventOut:
+def create_event(
+    payload: EventCreate,
+    db: DbSession,
+    user: StaffUser = Depends(require_roles(*_ACADEMY_OPS_ROLES)),
+) -> EventOut:
     if payload.ends_at <= payload.starts_at:
         raise HTTPException(status_code=422, detail="ends_at must be after starts_at")
 
@@ -247,7 +265,10 @@ def create_event(payload: EventCreate, db: DbSession, user: CurrentStaff) -> Eve
 
 @router.patch("/events/{event_id}", response_model=EventOut)
 def update_event(
-    event_id: int, payload: EventUpdate, db: DbSession, user: CurrentStaff
+    event_id: int,
+    payload: EventUpdate,
+    db: DbSession,
+    user: StaffUser = Depends(require_roles(*_ACADEMY_OPS_ROLES)),
 ) -> EventOut:
     event = _lock_event(db, event_id)
 
@@ -258,7 +279,9 @@ def update_event(
     old_status = event.status
 
     updates = payload.model_dump(exclude_unset=True)
-    notify_users = bool(updates.pop("notify_users", True))
+    notify_users = bool(updates.pop("notify_users", True)) and (
+        user.role in _ACADEMY_ADMIN_ROLES
+    )
 
     if "module_code" in updates:
         raw_code = updates.pop("module_code")
@@ -428,7 +451,9 @@ def _queue_cancellation_notices(
 
 @router.delete("/events/{event_id}", response_model=EventDeleteOut)
 def delete_event(
-    event_id: int, db: DbSession, user: CurrentStaff
+    event_id: int,
+    db: DbSession,
+    user: StaffUser = Depends(require_roles(*_ACADEMY_ADMIN_ROLES)),
 ) -> EventDeleteOut:
     event = _lock_event(db, event_id)
     notified_people = _queue_cancellation_notices(
@@ -468,7 +493,9 @@ def delete_event(
 
 @router.get("/events/{event_id}/enrollments", response_model=list[EnrollmentOut])
 def list_enrollments(
-    event_id: int, db: DbSession, _user: CurrentStaff
+    event_id: int,
+    db: DbSession,
+    _user: StaffUser = Depends(require_roles(*_ACADEMY_OPS_ROLES)),
 ) -> list[EnrollmentOut]:
     event = db.get(ScheduledEvent, event_id)
     if event is None:
@@ -496,7 +523,10 @@ def list_enrollments(
 
 @router.post("/events/{event_id}/enroll-bulk", response_model=BulkEnrollResult)
 def enroll_bulk(
-    event_id: int, payload: BulkEnrollRequest, db: DbSession, user: CurrentStaff
+    event_id: int,
+    payload: BulkEnrollRequest,
+    db: DbSession,
+    user: StaffUser = Depends(require_roles(*_ACADEMY_OPS_ROLES)),
 ) -> BulkEnrollResult:
     """Permitted bulk enrolment with explicit per-member outcomes."""
     event = _lock_event(db, event_id)
@@ -595,7 +625,7 @@ def update_enrollment_status(
     enrollment_id: int,
     payload: EnrollmentStatusUpdate,
     db: DbSession,
-    user: CurrentStaff,
+    user: StaffUser = Depends(require_roles(*_ACADEMY_OPS_ROLES)),
 ) -> EnrollmentOut:
     """Cancel an enrolment or manually promote a waitlisted member after review."""
     event = _lock_event(db, event_id)
@@ -646,7 +676,10 @@ def update_enrollment_status(
 
 @router.post("/events/{event_id}/enroll", response_model=EnrollmentOut)
 def enroll(
-    event_id: int, payload: EnrollRequest, db: DbSession, user: CurrentStaff
+    event_id: int,
+    payload: EnrollRequest,
+    db: DbSession,
+    user: StaffUser = Depends(require_roles(*_ACADEMY_OPS_ROLES)),
 ) -> EnrollmentOut:
     event = _lock_event(db, event_id)
     _require_active_event(event)
@@ -686,7 +719,10 @@ def enroll(
 
 @router.post("/events/{event_id}/attendance", response_model=EnrollmentOut)
 def mark_attendance(
-    event_id: int, payload: AttendanceMark, db: DbSession, user: CurrentStaff
+    event_id: int,
+    payload: AttendanceMark,
+    db: DbSession,
+    user: StaffUser = Depends(require_roles(*_ACADEMY_OPS_ROLES)),
 ) -> EnrollmentOut:
     """Mark attendance and, for a passed training module, record completion.
 
@@ -762,7 +798,9 @@ def _invite_channel_status(provider: str) -> tuple[bool, str]:
 
 @router.get("/events/{event_id}/invite-preview", response_model=InvitePreviewOut)
 def preview_invite(
-    event_id: int, db: DbSession, _user: CurrentStaff
+    event_id: int,
+    db: DbSession,
+    _user: StaffUser = Depends(require_roles(*_ACADEMY_ADMIN_ROLES)),
 ) -> InvitePreviewOut:
     """Safe pre-send recipient & message review before queuing WhatsApp invites."""
     event = db.get(ScheduledEvent, event_id)
@@ -841,7 +879,10 @@ def preview_invite(
 
 @router.post("/events/{event_id}/invite")
 def invite(
-    event_id: int, payload: InviteRequest, db: DbSession, user: CurrentStaff
+    event_id: int,
+    payload: InviteRequest,
+    db: DbSession,
+    user: StaffUser = Depends(require_roles(*_ACADEMY_ADMIN_ROLES)),
 ) -> dict[str, object]:
     """Queue WhatsApp invites for an event.
 
@@ -910,7 +951,10 @@ def invite(
 
 
 @router.get("/qualifications/pending")
-def pending_qualifications(db: DbSession, _user: CurrentStaff) -> list[dict[str, object]]:
+def pending_qualifications(
+    db: DbSession,
+    _user: StaffUser = Depends(require_roles(*_ACADEMY_OPS_ROLES)),
+) -> list[dict[str, object]]:
     rows = db.scalars(
         select(Qualification).where(Qualification.status == "pending_approval")
     )
@@ -929,7 +973,9 @@ def pending_qualifications(db: DbSession, _user: CurrentStaff) -> list[dict[str,
 
 @router.post("/qualifications/approve")
 def approve_qualification(
-    payload: ApproveQualificationRequest, db: DbSession, user: CurrentStaff
+    payload: ApproveQualificationRequest,
+    db: DbSession,
+    user: StaffUser = Depends(require_roles(*_ACADEMY_OPS_ROLES)),
 ) -> dict[str, object]:
     module = db.scalar(select(Module).where(Module.code == payload.module_code.upper()))
     if module is None:

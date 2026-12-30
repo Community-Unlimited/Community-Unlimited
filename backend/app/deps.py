@@ -68,6 +68,16 @@ def current_passport_person(
 
 CurrentPassportPerson = Annotated[Person, Depends(current_passport_person)]
 
+# Canonical allowlist of internal roles permitted to read/search individual
+# member PII (names, partial NRIC, phone numbers, health/emergency details).
+PII_READ_ROLES: tuple[str, ...] = (
+    "ops_admin",
+    "data_custodian",
+    "zone_coordinator",
+    "precinct_coordinator",
+    "trainer",
+)
+
 
 def require_roles(*roles: str):
     """14: role-based access. Checks the role code, never a display title."""

@@ -190,3 +190,24 @@ def test_no_spa_mounted_when_static_dir_unset(session_factory, admin, monkeypatc
     with TestClient(app) as client:
         assert client.get("/api/health").status_code == 200
         assert client.get("/people").status_code == 404
+
+
+@pytest.mark.parametrize("path", ["/", "/register", "/passport", "/QA", "/api/health"])
+def test_search_engine_noindex_header_present(spa_client: TestClient, path: str) -> None:
+    """Every route emits X-Robots-Tag so search engines de-index the app subdomain."""
+    r = spa_client.get(path)
+    assert r.status_code == 200
+    header = r.headers.get("x-robots-tag", "").lower()
+    assert "noindex" in header
+    assert "nofollow" in header
+
+
+def test_robots_txt_allows_crawl_for_noindex_discovery(spa_client: TestClient) -> None:
+    """robots.txt must not Disallow: / or crawlers cannot read X-Robots-Tag: noindex."""
+    r = spa_client.get("/robots.txt")
+    assert r.status_code == 200
+    assert r.headers["content-type"].startswith("text/plain")
+    lines = [line.strip() for line in r.text.splitlines()]
+    assert "Allow: /" in lines
+    assert "Disallow: /api/" in lines
+    assert "Disallow: /" not in lines

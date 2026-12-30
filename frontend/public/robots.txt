@@ -1,0 +1,8 @@
+# Keep crawling allowed on / so search engines can read the
+# `X-Robots-Tag: noindex, nofollow, noarchive, nosnippet` HTTP header
+# and `<meta name="robots" content="noindex, nofollow, noarchive, nosnippet">`
+# tag and permanently de-index app.community-unlimited.com.
+# (Blocking with `Disallow: /` stops crawlers from seeing `noindex`.)
+User-agent: *
+Disallow: /api/
+Allow: /

@@ -421,9 +421,9 @@ export default function SessionFeedback({
       return;
     }
     const cleanedNric = nricLast4.trim().toUpperCase().replace(/\s+/g, "");
-    if (cleanedNric.length < 3 || !/^\d{2,3}[A-Z]?$/.test(cleanedNric)) {
+    if (!/^\d{3}[A-Z]$/.test(cleanedNric)) {
       setUnlockError(
-        "Please enter the last 3 characters or last 3 digits & letter of your NRIC/FIN (e.g. 123A or 23A).",
+        "Please enter the last 4 characters (3 digits and letter) of your NRIC/FIN (e.g. 123A).",
       );
       return;
     }
@@ -444,23 +444,6 @@ export default function SessionFeedback({
       setPhone("");
       setNricLast4("");
     } catch (err) {
-      if (err instanceof ApiError && err.status === 404) {
-        const returnTo = `${location.pathname}${location.search}`;
-        const qs = new URLSearchParams({
-          return_to: returnTo,
-          module: moduleCode,
-        });
-        navigate(`/register?${qs.toString()}`, {
-          state: {
-            prefillPhone: phone.trim(),
-            prefillNric: cleanedNric,
-            fromUnregistered: true,
-            returnTo,
-            returnModule: moduleCode,
-          },
-        });
-        return;
-      }
       setUnlockError((err as Error).message);
     } finally {
       setUnlockBusy(false);
@@ -682,7 +665,7 @@ export default function SessionFeedback({
               </Field>
 
               <Field
-                label="Last 3–4 characters of NRIC"
+                label="Last 4 characters of NRIC (3 digits & letter)"
                 required
                 hint="Do not enter your full NRIC."
               >
@@ -692,7 +675,7 @@ export default function SessionFeedback({
                   onChange={(e) => setNricLast4(e.target.value.toUpperCase())}
                   required
                   maxLength={4}
-                  placeholder="e.g. 123A or 23A"
+                  placeholder="e.g. 123A"
                 />
               </Field>
 
@@ -707,8 +690,22 @@ export default function SessionFeedback({
             </form>
 
             <p className="mt-6 border-t border-cu-line pt-4 text-xs leading-relaxed text-cu-body-text">
-              Not registered yet? Entering your details above will take you
-              straight to event registration first.
+              Not registered in Kopinity yet?{" "}
+              <Link
+                to={`/register?${new URLSearchParams({
+                  return_to: `${location.pathname}${location.search}`,
+                  module: moduleCode,
+                }).toString()}`}
+                state={{
+                  prefillPhone: phone.trim() || undefined,
+                  prefillNric: nricLast4.trim().toUpperCase() || undefined,
+                  returnTo: `${location.pathname}${location.search}`,
+                  returnModule: moduleCode,
+                }}
+                className="font-bold text-cu-teal-ink underline underline-offset-4 hover:text-cu-emerald"
+              >
+                Complete Event Registration first →
+              </Link>
             </p>
           </div>
         </section>

@@ -135,7 +135,10 @@ function formatAvailability(person: Person): string {
 
 function csvCell(value: string | number | boolean | null | undefined): string {
   const str = String(value ?? "");
-  const safe = /^[=+\-@]/.test(str) ? `'${str}` : str;
+  const safe =
+    typeof value === "string" && /^(?:[\t\r\n]|\s*[=+\-@])/.test(str)
+      ? `'${str}`
+      : str;
   return `"${safe.replaceAll('"', '""')}"`;
 }
 

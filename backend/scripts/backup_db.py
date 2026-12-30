@@ -19,7 +19,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
-from urllib.parse import urlsplit, urlunsplit
+from urllib.parse import unquote, urlsplit, urlunsplit
 
 BACKEND_DIR = Path(__file__).resolve().parents[1]
 if str(BACKEND_DIR) not in sys.path:
@@ -160,16 +160,29 @@ def main(argv: list[str] | None = None) -> int:
         return 1
 
     output_dir.mkdir(parents=True, exist_ok=True)
+    # Strip the password from the CLI URL and pass it via PGPASSWORD so
+    # database credentials are never exposed in process listings (ps / /proc).
+    parts = urlsplit(libpq_url)
+    pg_env = os.environ.copy()
+    if parts.password is not None:
+        pg_env["PGPASSWORD"] = unquote(parts.password)
+    host_port = parts.hostname or ""
+    if parts.port:
+        host_port = f"{host_port}:{parts.port}"
+    sanitized_netloc = f"{parts.username}@{host_port}" if parts.username else host_port
+    cli_url = urlunsplit(
+        (parts.scheme, sanitized_netloc, parts.path, parts.query, parts.fragment)
+    )
     cmd = [
         pg_dump_bin,
         "--format=custom",
         "--no-owner",
         "--no-acl",
         f"--file={dump_path}",
-        libpq_url,
+        cli_url,
     ]
     print(f"[backup] running pg_dump from {masked_url} -> {dump_path}")
-    result = subprocess.run(cmd, check=False)
+    result = subprocess.run(cmd, env=pg_env, check=False)
     if result.returncode != 0:
         dump_path.unlink(missing_ok=True)
         print(

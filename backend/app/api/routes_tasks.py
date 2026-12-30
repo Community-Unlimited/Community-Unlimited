@@ -10,12 +10,12 @@ from __future__ import annotations
 
 from datetime import timedelta
 
-from fastapi import APIRouter, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import desc, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, selectinload
 
-from app.deps import CurrentStaff, DbSession
+from app.deps import CurrentStaff, DbSession, PII_READ_ROLES, require_roles
 from app.models import (
     ACTIVE_TASK_STATUSES,
     ActionTask,
@@ -42,6 +42,14 @@ from app.services.feedback import format_member_code
 router = APIRouter(prefix="/api/tasks", tags=["tasks"])
 
 _PRIORITY_RANK = {"critical": 0, "high": 1, "normal": 2, "low": 3}
+_TASK_READ_ROLES = (
+    "ops_admin",
+    "data_custodian",
+    "zone_coordinator",
+    "precinct_coordinator",
+    "asset_coordinator",
+    "trainer",
+)
 _WRITE_ROLES = {
     "ops_admin",
     "data_custodian",
@@ -50,6 +58,7 @@ _WRITE_ROLES = {
     "asset_coordinator",
     "trainer",
 }
+_PII_READ_SET = set(PII_READ_ROLES)
 
 
 def _require_task_write(user: StaffUser) -> None:
@@ -57,6 +66,14 @@ def _require_task_write(user: StaffUser) -> None:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Your role has read-only access to the Action Queue.",
+        )
+
+
+def _require_member_task_access(user: StaffUser, person_id: int | None) -> None:
+    if person_id is not None and user.role not in _PII_READ_SET:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Your role does not have access to member-linked tasks.",
         )
 
 
@@ -312,7 +329,7 @@ def sync_operational_tasks(db: Session, workspace: str = "kopinity") -> int:
 @router.get("", response_model=list[ActionTaskOut])
 def list_tasks(
     db: DbSession,
-    user: CurrentStaff,
+    user: StaffUser = Depends(require_roles(*_TASK_READ_ROLES)),
     workspace: str = Query(default="kopinity"),
     status_filter: str | None = Query(default=None, alias="status"),
     priority: str | None = Query(default=None),
@@ -328,7 +345,8 @@ def list_tasks(
     include_test: bool = Query(default=False),
     sync: bool = Query(default=True),
 ) -> list[ActionTaskOut]:
-    if sync:
+    can_view_members = user.role in _PII_READ_SET
+    if sync and can_view_members:
         sync_operational_tasks(db, workspace=workspace)
 
     stmt = (
@@ -340,6 +358,9 @@ def list_tasks(
         )
         .where(ActionTask.workspace == workspace)
     )
+    if not can_view_members:
+        # Non-PII operational roles (e.g. asset_coordinator) only see site/system tasks.
+        stmt = stmt.where(ActionTask.person_id.is_(None))
     if not include_test:
         stmt = stmt.where(~ActionTask.person.has(Person.is_test.is_(True)))
 
@@ -406,6 +427,7 @@ def create_task(
     payload: ActionTaskCreate, db: DbSession, user: CurrentStaff
 ) -> ActionTaskOut:
     _require_task_write(user)
+    _require_member_task_access(user, payload.person_id)
 
     if payload.person_id is not None and db.get(Person, payload.person_id) is None:
         raise HTTPException(status_code=404, detail="related member not found")
@@ -481,10 +503,15 @@ def create_task(
 
 
 @router.get("/{task_id}", response_model=ActionTaskOut)
-def get_task(task_id: int, db: DbSession, _user: CurrentStaff) -> ActionTaskOut:
+def get_task(
+    task_id: int,
+    db: DbSession,
+    user: StaffUser = Depends(require_roles(*_TASK_READ_ROLES)),
+) -> ActionTaskOut:
     task = db.get(ActionTask, task_id)
     if task is None:
         raise HTTPException(status_code=404, detail="task not found")
+    _require_member_task_access(user, task.person_id)
     return serialize_task(db, task)
 
 
@@ -496,6 +523,7 @@ def update_task(
     task = lock_task(db, task_id)
     if task is None:
         raise HTTPException(status_code=404, detail="task not found")
+    _require_member_task_access(user, task.person_id)
 
     if payload.expected_version is not None and payload.expected_version != task.version:
         raise HTTPException(
@@ -626,6 +654,16 @@ def bulk_update_tasks(
             failed += 1
             results.append(
                 ActionTaskBulkItemResult(task_id=tid, ok=False, detail="Task not found")
+            )
+            continue
+        if task.person_id is not None and user.role not in _PII_READ_SET:
+            failed += 1
+            results.append(
+                ActionTaskBulkItemResult(
+                    task_id=tid,
+                    ok=False,
+                    detail="Not permitted to update member-linked tasks",
+                )
             )
             continue
 

@@ -583,10 +583,6 @@ export default function CB2Register() {
   const [nricLast4, setNricLast4] = useState("");
   const [unlockBusy, setUnlockBusy] = useState(false);
   const [unlockError, setUnlockError] = useState<string | null>(null);
-  const [unregisteredInfo, setUnregisteredInfo] = useState<{
-    phone: string;
-    nric: string;
-  } | null>(null);
 
   // Step 2: Session selection & submission state
   const [selectedEventId, setSelectedEventId] = useState<number | null>(null);
@@ -634,31 +630,34 @@ export default function CB2Register() {
     hasToken && statusQuery.isFetching && !statusQuery.isLoading;
 
   const sessions = eligibility?.sessions ?? [];
-  const linkedSessionMatched =
+  const openSessions = sessions.filter((s) => !s.is_full);
+  const hasOpenSessions = openSessions.length > 0;
+  const linkedSession =
     parsedEventId !== null
-      ? sessions.some((s) => s.id === parsedEventId)
-      : false;
+      ? (sessions.find((s) => s.id === parsedEventId) ?? null)
+      : null;
+  const linkedSessionMatched = linkedSession !== null;
+  const linkedSessionFull = Boolean(linkedSession?.is_full);
 
-  // Auto-select linked session, or first available open session (or first session if all full)
+  // Only allow selecting open (non-full) sessions
   const effectiveSelectedId: number | null = (() => {
     if (
       selectedEventId !== null &&
-      sessions.some((s) => s.id === selectedEventId)
+      openSessions.some((s) => s.id === selectedEventId)
     ) {
       return selectedEventId;
     }
-    if (linkedSessionMatched && parsedEventId !== null) {
-      return parsedEventId;
+    if (linkedSession && !linkedSession.is_full) {
+      return linkedSession.id;
     }
-    if (sessions.length > 0) {
-      const firstOpen = sessions.find((s) => !s.is_full);
-      return (firstOpen ?? sessions[0]).id;
+    if (openSessions.length > 0) {
+      return openSessions[0].id;
     }
     return null;
   })();
 
   const selectedSession: CB2SessionOption | null =
-    sessions.find((s) => s.id === effectiveSelectedId) ?? null;
+    openSessions.find((s) => s.id === effectiveSelectedId) ?? null;
 
   function handleSwitchPerson() {
     setPassportToken(null);
@@ -668,7 +667,6 @@ export default function CB2Register() {
     setPhone("");
     setNricLast4("");
     setUnlockError(null);
-    setUnregisteredInfo(null);
     setSelectedEventId(null);
     setSubmitError(null);
     setConfirmed(null);
@@ -677,16 +675,15 @@ export default function CB2Register() {
   async function handleUnlock(event: React.FormEvent) {
     event.preventDefault();
     setUnlockError(null);
-    setUnregisteredInfo(null);
 
     if (!phone.trim()) {
       setUnlockError("Please enter your registered Singapore mobile number.");
       return;
     }
     const cleanedNric = nricLast4.trim().toUpperCase().replace(/\s+/g, "");
-    if (cleanedNric.length < 3 || !/^\d{2,3}[A-Z]?$/.test(cleanedNric)) {
+    if (!/^\d{3}[A-Z]$/.test(cleanedNric)) {
       setUnlockError(
-        "Please enter the last 3 characters or last 3 digits & letter of your NRIC/FIN (e.g. 123A or 23A).",
+        "Please enter the last 4 characters (3 digits and letter) of your NRIC/FIN (e.g. 123A).",
       );
       return;
     }
@@ -707,10 +704,6 @@ export default function CB2Register() {
       setPhone("");
       setNricLast4("");
     } catch (err) {
-      if (err instanceof ApiError && err.status === 404) {
-        setUnregisteredInfo({ phone: phone.trim(), nric: cleanedNric });
-        return;
-      }
       setUnlockError((err as Error).message);
     } finally {
       setUnlockBusy(false);
@@ -884,82 +877,6 @@ export default function CB2Register() {
       );
     }
 
-    if (unregisteredInfo) {
-      return (
-        <div className="flex min-h-screen flex-col bg-[#E7EFEF]">
-          <CB2TopBar cb1Verified={false} />
-          <main className="mx-auto w-full max-w-xl flex-1 px-4 py-8 sm:px-6 sm:py-12">
-            <section className="overflow-hidden rounded-2xl border border-[#D8E2E0] bg-white shadow-[0_8px_30px_rgba(5,53,49,0.08)]">
-              <div aria-hidden="true" className="h-2 w-full bg-amber-400" />
-              <div className="space-y-5 p-6 sm:p-8">
-                <div>
-                  <span className="inline-flex items-center gap-1.5 rounded-full border border-cu-amber/35 bg-cu-amber-tint px-3 py-1 text-xs font-bold uppercase tracking-[0.06em] text-cu-amber">
-                    <AlertTriangleIcon className="size-3.5" />
-                    Registration &amp; CB1 Required
-                  </span>
-                  <h1 className="mt-3 text-[1.625rem] font-extrabold leading-tight tracking-[-0.015em] text-[#0B3B31]">
-                    We didn&apos;t find your mobile number yet
-                  </h1>
-                  <p className="mt-2 text-base leading-relaxed text-slate-600">
-                    CB2 (Espresso Techniques) is open only to{" "}
-                    <strong className="text-[#0F2C27]">
-                      registered Kopinity members
-                    </strong>{" "}
-                    who have{" "}
-                    <strong className="text-[#0F2C27]">
-                      completed CB1 (Brew Techniques)
-                    </strong>
-                    .
-                  </p>
-                </div>
-
-                <div className="space-y-3 rounded-2xl border border-[#E8E2D4] bg-[#FAF7F0] p-4 text-sm leading-relaxed text-slate-700">
-                  <p>
-                    <strong className="text-[#0F2C27]">
-                      1. New to Kopinity?
-                    </strong>{" "}
-                    Complete the quick 2-minute Event Registration first, then
-                    join a CB1 workshop before applying for CB2.
-                  </p>
-                  <p>
-                    <strong className="text-[#0F2C27]">
-                      2. Already attended CB1?
-                    </strong>{" "}
-                    Double-check that you used the same mobile number from your
-                    Kopinity registration. If you haven&apos;t created your
-                    Passport yet, register below and let our coordinator know so
-                    your CB1 stamp can be updated.
-                  </p>
-                </div>
-
-                <div className="flex flex-col gap-2.5 sm:flex-row">
-                  <Link
-                    to="/register"
-                    state={{
-                      prefillPhone: unregisteredInfo.phone,
-                      prefillNric: unregisteredInfo.nric,
-                      fromUnregistered: true,
-                    }}
-                    className="tap-target inline-flex flex-1 items-center justify-center gap-2 rounded-xl bg-[#0B3B31] px-5 py-3.5 text-[15px] font-bold text-white shadow-sm transition hover:bg-[#082C24]"
-                  >
-                    Complete Event Registration
-                    <ArrowRightIcon className="size-4" />
-                  </Link>
-                  <button
-                    type="button"
-                    onClick={() => setUnregisteredInfo(null)}
-                    className="tap-target inline-flex items-center justify-center rounded-xl border border-[#CBD8D5] bg-white px-5 py-3 text-sm font-bold text-[#0F2C27] transition hover:bg-[#F3F8F7]"
-                  >
-                    Try another number
-                  </button>
-                </div>
-              </div>
-            </section>
-          </main>
-        </div>
-      );
-    }
-
     return (
       <div className="flex min-h-screen flex-col bg-[#E7EFEF]">
         <CB2TopBar cb1Verified={false} />
@@ -1016,7 +933,7 @@ export default function CB2Register() {
                 </Field>
 
                 <Field
-                  label="Last 3–4 characters of NRIC"
+                  label="Last 4 characters of NRIC (3 digits & letter)"
                   required
                   hint="Do not enter your full NRIC."
                 >
@@ -1026,7 +943,7 @@ export default function CB2Register() {
                     onChange={(e) => setNricLast4(e.target.value.toUpperCase())}
                     required
                     maxLength={4}
-                    placeholder="e.g. 123A or 23A"
+                    placeholder="e.g. 123A"
                   />
                 </Field>
 
@@ -1064,7 +981,7 @@ export default function CB2Register() {
     ? getSessionSlotMeta(selectedSession.starts_at)
     : null;
   const showStickyFooter =
-    eligibility.eligibility_state === "eligible" && sessions.length > 0;
+    eligibility.eligibility_state === "eligible" && hasOpenSessions;
 
   return (
     <div className="flex min-h-screen flex-col bg-[#E7EFEF]">
@@ -1417,7 +1334,25 @@ export default function CB2Register() {
                     {parsedEventId !== null && !linkedSessionMatched && (
                       <Banner tone="amber">
                         The linked CB2 session is no longer open for booking.
-                        Please pick one of the available CB2 sessions below.
+                        {hasOpenSessions
+                          ? " Please pick one of the available CB2 sessions below."
+                          : " All upcoming CB2 sessions are currently full."}
+                      </Banner>
+                    )}
+
+                    {parsedEventId !== null &&
+                      linkedSessionFull &&
+                      hasOpenSessions && (
+                        <Banner tone="amber">
+                          The linked CB2 session is now full. Please select
+                          another available session below.
+                        </Banner>
+                      )}
+
+                    {!hasOpenSessions && (
+                      <Banner tone="amber">
+                        All upcoming CB2 sessions are currently full. We&apos;ll
+                        notify you on WhatsApp as soon as new slots open.
                       </Banner>
                     )}
 
@@ -1426,23 +1361,31 @@ export default function CB2Register() {
                         Select Your Session Time
                       </legend>
                       <p className="mt-0.5 text-xs leading-relaxed text-slate-600 sm:text-sm">
-                        Tap a session below to select it. Full sessions place
-                        you on the waitlist automatically.
+                        {hasOpenSessions
+                          ? "Tap an available session below to book your slot."
+                          : "These sessions are currently full and unavailable for booking."}
                       </p>
 
                       <div className="mt-3.5 grid grid-cols-1 gap-3 sm:mt-4 sm:grid-cols-2 sm:gap-4">
                         {sessions.map((session) => {
-                          const isSelected = effectiveSelectedId === session.id;
+                          const isFull = session.is_full;
+                          const isSelected =
+                            !isFull && effectiveSelectedId === session.id;
                           const isLinked = parsedEventId === session.id;
+                          const isLowSlots =
+                            !isFull && session.seats_available <= 2;
                           const slot = getSessionSlotMeta(session.starts_at);
 
                           return (
                             <label
                               key={session.id}
-                              className={`tap-target group flex cursor-pointer items-start gap-3 rounded-2xl p-4 transition-all duration-150 active:scale-[0.99] focus-within:ring-4 focus-within:ring-[#1E856F]/25 sm:gap-3.5 sm:p-5 ${
-                                isSelected
-                                  ? "border-2 border-[#1B7A68] bg-[#EEF8F5] shadow-[0_4px_16px_rgba(27,122,104,0.12)]"
-                                  : "border-[1.5px] border-[#CBBFA9] bg-white shadow-[0_1px_3px_rgba(26,38,36,0.05)] hover:border-[#1B7A68]/70 hover:bg-[#F8FCFB]"
+                              aria-disabled={isFull}
+                              className={`tap-target group flex items-start gap-3 rounded-2xl p-4 transition-all duration-150 sm:gap-3.5 sm:p-5 ${
+                                isFull
+                                  ? "cursor-not-allowed border-[1.5px] border-[#D6CEC0] bg-[#F2EFE8]/85 opacity-75"
+                                  : isSelected
+                                    ? "cursor-pointer border-2 border-[#1B7A68] bg-[#EEF8F5] shadow-[0_4px_16px_rgba(27,122,104,0.12)] active:scale-[0.99] focus-within:ring-4 focus-within:ring-[#1E856F]/25"
+                                    : "cursor-pointer border-[1.5px] border-[#CBBFA9] bg-white shadow-[0_1px_3px_rgba(26,38,36,0.05)] hover:border-[#1B7A68]/70 hover:bg-[#F8FCFB] active:scale-[0.99] focus-within:ring-4 focus-within:ring-[#1E856F]/25"
                               }`}
                             >
                               <input
@@ -1450,7 +1393,9 @@ export default function CB2Register() {
                                 name="cb2_session"
                                 value={session.id}
                                 checked={isSelected}
+                                disabled={isFull}
                                 onChange={() => {
+                                  if (isFull) return;
                                   setSelectedEventId(session.id);
                                   setSubmitError(null);
                                 }}
@@ -1461,9 +1406,11 @@ export default function CB2Register() {
                               <span
                                 aria-hidden="true"
                                 className={`mt-0.5 flex size-6 shrink-0 items-center justify-center rounded-full transition ${
-                                  isSelected
-                                    ? "bg-[#0B3B31] text-white"
-                                    : "border-[1.75px] border-slate-400 bg-white group-hover:border-[#1B7A68]"
+                                  isFull
+                                    ? "border-[1.75px] border-slate-300 bg-slate-200/70 text-slate-400"
+                                    : isSelected
+                                      ? "bg-[#0B3B31] text-white"
+                                      : "border-[1.75px] border-slate-400 bg-white group-hover:border-[#1B7A68]"
                                 }`}
                               >
                                 {isSelected && (
@@ -1472,17 +1419,31 @@ export default function CB2Register() {
                               </span>
 
                               <div className="min-w-0 flex-1">
-                                {/* Slot + Selected / Waitlist badge row */}
+                                {/* Slot + Selected / Unavailable badge row */}
                                 <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
-                                  <span className="inline-flex items-center gap-1 rounded-full bg-[#FEF3C7] px-2.5 py-0.5 text-[11px] font-extrabold uppercase tracking-[0.04em] text-[#8A5300]">
+                                  <span
+                                    className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-extrabold uppercase tracking-[0.04em] ${
+                                      isFull
+                                        ? "bg-slate-200/80 text-slate-500"
+                                        : "bg-[#FEF3C7] text-[#8A5300]"
+                                    }`}
+                                  >
                                     <SunSlotIcon
                                       period={slot.period}
-                                      className="size-3.5 text-[#D97706]"
+                                      className={`size-3.5 ${
+                                        isFull
+                                          ? "text-slate-400"
+                                          : "text-[#D97706]"
+                                      }`}
                                     />
                                     {slot.badge}
                                   </span>
 
-                                  {isSelected ? (
+                                  {isFull ? (
+                                    <span className="inline-flex items-center gap-1 rounded-full border border-cu-red/30 bg-cu-red-tint px-2.5 py-0.5 text-[11px] font-extrabold uppercase tracking-[0.04em] text-cu-red">
+                                      Unavailable
+                                    </span>
+                                  ) : isSelected ? (
                                     <span className="inline-flex items-center gap-1 rounded-full bg-[#1E856F] px-2.5 py-0.5 text-[11px] font-extrabold uppercase tracking-[0.04em] text-white">
                                       <SmallCheckIcon className="size-3" />
                                       SELECTED
@@ -1492,31 +1453,84 @@ export default function CB2Register() {
                                       Invited
                                     </span>
                                   ) : null}
-
-                                  {session.is_full && (
-                                    <span className="inline-flex items-center gap-1 rounded-full border border-cu-amber/35 bg-cu-amber-tint px-2.5 py-0.5 text-[11px] font-bold text-cu-amber">
-                                      Waitlist
-                                    </span>
-                                  )}
                                 </div>
 
                                 {/* Bold Time Range */}
-                                <p className="mt-2 text-[1.125rem] font-extrabold tracking-[-0.015em] text-[#0F2C27] sm:mt-2.5 sm:text-[1.25rem]">
+                                <p
+                                  className={`mt-2 text-[1.125rem] font-extrabold tracking-[-0.015em] sm:mt-2.5 sm:text-[1.25rem] ${
+                                    isFull
+                                      ? "text-slate-500 line-through decoration-slate-400/70"
+                                      : "text-[#0F2C27]"
+                                  }`}
+                                >
                                   {formatTimeRange(
                                     session.starts_at,
                                     session.ends_at,
                                   )}
                                 </p>
 
+                                {/* Remaining slots pill */}
+                                <div className="mt-2">
+                                  {isFull ? (
+                                    <span className="inline-flex items-center gap-1.5 rounded-full border border-slate-300 bg-slate-200/70 px-2.5 py-0.5 text-xs font-semibold text-slate-600">
+                                      <span
+                                        aria-hidden="true"
+                                        className="size-2 rounded-full bg-slate-400"
+                                      />
+                                      Full · 0 slots left
+                                    </span>
+                                  ) : (
+                                    <span
+                                      className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs font-semibold tabular-nums ${
+                                        isLowSlots
+                                          ? "border-cu-amber/35 bg-cu-amber-tint text-cu-amber"
+                                          : "border-[#BFE3D6] bg-[#E8F6F1] text-[#156955]"
+                                      }`}
+                                    >
+                                      <span
+                                        aria-hidden="true"
+                                        className={`size-2 rounded-full ${
+                                          isLowSlots
+                                            ? "bg-cu-amber"
+                                            : "bg-[#1E856F]"
+                                        }`}
+                                      />
+                                      {session.seats_available}{" "}
+                                      {session.seats_available === 1
+                                        ? "slot"
+                                        : "slots"}{" "}
+                                      left
+                                    </span>
+                                  )}
+                                </div>
+
                                 {/* Date & Venue inside selection box */}
                                 <div className="mt-3 space-y-1.5 border-t border-[#D2DFDC] pt-2.5 text-sm text-slate-700">
-                                  <div className="flex items-center gap-2 font-semibold text-[#0F2C27]">
-                                    <CalendarIcon className="size-4 text-[#156955]" />
+                                  <div
+                                    className={`flex items-center gap-2 font-semibold ${
+                                      isFull
+                                        ? "text-slate-500"
+                                        : "text-[#0F2C27]"
+                                    }`}
+                                  >
+                                    <CalendarIcon
+                                      className={`size-4 ${
+                                        isFull
+                                          ? "text-slate-400"
+                                          : "text-[#156955]"
+                                      }`}
+                                    />
                                     <span>
                                       {formatLongDate(session.starts_at)}
                                     </span>
                                   </div>
-                                  <div className="flex items-center gap-2 text-xs font-medium text-slate-600 sm:text-[13px]">
+                                  <div
+                                    className={`flex items-center gap-2 text-xs font-medium sm:text-[13px] ${
+                                      isFull
+                                        ? "text-slate-500"
+                                        : "text-slate-600"
+                                    }`}
+                                  >
                                     <MapPinIcon className="size-4 text-slate-400" />
                                     <span>{session.venue}</span>
                                   </div>
@@ -1527,6 +1541,26 @@ export default function CB2Register() {
                         })}
                       </div>
                     </fieldset>
+
+                    {!hasOpenSessions && (
+                      <div className="flex flex-col gap-2.5 pt-2 sm:flex-row">
+                        <Link
+                          to="/passport"
+                          className="tap-target inline-flex items-center justify-center gap-2 rounded-xl bg-[#0B3B31] px-6 py-3.5 text-[15px] font-bold text-white shadow-sm transition hover:bg-[#082C24]"
+                        >
+                          Open My Kopinity Passport
+                          <ArrowRightIcon className="size-4" />
+                        </Link>
+                        <button
+                          type="button"
+                          onClick={() => void statusQuery.refetch()}
+                          disabled={refreshingStatus}
+                          className="tap-target inline-flex items-center justify-center rounded-xl border border-[#CBD8D5] bg-white px-5 py-3 text-sm font-bold text-[#0F2C27] transition hover:bg-[#F3F8F7] disabled:opacity-50"
+                        >
+                          Check again
+                        </button>
+                      </div>
+                    )}
                   </form>
                 )}
               </div>
@@ -1547,9 +1581,7 @@ export default function CB2Register() {
             >
               {submitBusy
                 ? "Confirming…"
-                : selectedSession?.is_full
-                  ? "Join CB2 Waitlist"
-                  : "Confirm Registration & Book Session"}
+                : "Confirm Registration & Book Session"}
               <ArrowRightIcon className="size-4" />
             </button>
 

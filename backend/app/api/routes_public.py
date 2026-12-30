@@ -11,11 +11,12 @@ from __future__ import annotations
 
 from datetime import time
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Request
 from sqlalchemy import select
 
 from app.deps import DbSession
 from app.models import Availability, Consent, Person, PersonInterest, utcnow
+from app.rate_limit import check_public_registration_attempt
 from app.schemas import PersonOut, RegistrationRequest, RegistrationResponse, TierOut
 from app.security import create_passport_token
 from app.services import audit
@@ -165,8 +166,16 @@ def create_person(db: DbSession, payload: RegistrationRequest) -> Person:
 
 
 @router.post("/register", response_model=RegistrationResponse)
-def register(payload: RegistrationRequest, db: DbSession) -> RegistrationResponse:
-    existing = db.scalar(select(Person).where(Person.phone_e164 == payload.phone))
+def register(
+    payload: RegistrationRequest, request: Request, db: DbSession
+) -> RegistrationResponse:
+    check_public_registration_attempt(request, payload.phone)
+    # Public self-registration must never accept spoofed staff-assisted flags;
+    # assisted registration goes through authenticated POST /api/people.
+    public_payload = payload.model_copy(
+        update={"assisted_registration": False, "assisted_by": None}
+    )
+    existing = db.scalar(select(Person).where(Person.phone_e164 == public_payload.phone))
     if existing is not None:
         return RegistrationResponse(
             already_registered=True,
@@ -176,7 +185,7 @@ def register(payload: RegistrationRequest, db: DbSession) -> RegistrationRespons
             ),
         )
 
-    person = create_person(db, payload)
+    person = create_person(db, public_payload)
     db.commit()
     db.refresh(person)
 

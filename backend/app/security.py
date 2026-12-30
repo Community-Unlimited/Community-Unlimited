@@ -15,6 +15,9 @@ from pwdlib import PasswordHash
 from app.config import get_settings
 
 _password_hash = PasswordHash.recommended()
+# Precomputed Argon2id hash used solely to equalize timing when a login email
+# does not exist (avoids a double-hash spike on the first unknown-email request).
+_DUMMY_HASH = _password_hash.hash("cuos-dummy-timing-equalizer")
 
 
 def hash_password(plain: str) -> str:
@@ -27,6 +30,11 @@ def verify_password(plain: str, hashed: str) -> bool:
     except Exception:
         # A malformed stored hash must read as "wrong password", never a 500.
         return False
+
+
+def dummy_verify_password(plain: str) -> None:
+    """Spend comparable Argon2 work when a login email does not exist."""
+    verify_password(plain, _DUMMY_HASH)
 
 
 def create_access_token(subject: str, role: str) -> str:
