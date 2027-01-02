@@ -128,6 +128,7 @@ export interface SessionFeedbackEntry {
   decision_source?: string | null;
   decision_source_other?: string | null;
   comments: string | null;
+  extra_responses?: Record<string, unknown> | null;
   submitted_at: string;
 }
 
@@ -313,6 +314,7 @@ export interface FeedbackQueueItem {
   decision_source?: string | null;
   decision_source_other?: string | null;
   comments: string | null;
+  extra_responses?: Record<string, unknown> | null;
   submitted_at: string;
   is_test?: boolean;
   priority_group: "keen" | "not_keen";

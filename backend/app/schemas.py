@@ -411,6 +411,7 @@ class SessionFeedbackOut(ORMModel):
     decision_source: str | None = None
     decision_source_other: str | None = None
     comments: str | None = None
+    extra_responses: dict[str, Any] | None = None
     submitted_at: datetime
 
 
@@ -492,6 +493,7 @@ class SessionFeedbackRequest(BaseModel):
     ) = None
     decision_source_other: str | None = Field(default=None, max_length=300)
     comments: str | None = Field(default=None, max_length=1000)
+    extra_responses: dict[str, Any] | None = None
 
     # Optional inline verification when opening a QR link without a Passport session
     phone: str | None = None
@@ -721,6 +723,7 @@ class FeedbackQueueItemOut(BaseModel):
     decision_source: str | None = None
     decision_source_other: str | None = None
     comments: str | None = None
+    extra_responses: dict[str, Any] | None = None
     submitted_at: datetime
     is_test: bool = False
     priority_group: Literal["keen", "not_keen"]

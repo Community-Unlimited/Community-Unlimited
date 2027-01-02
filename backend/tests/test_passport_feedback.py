@@ -674,3 +674,141 @@ def test_inline_opt_ins_on_initial_submit_tailor_priority_banner(
         assert body["feedback"]["contact_opt_in_community"] is comm_opt
         assert body["feedback"]["keen_to_be_contacted"] is (cb2_opt or comm_opt)
         assert expected_phrase in body["priority_banner"]
+
+
+def test_cb2_crema_commander_feedback_persists_extra_responses_and_awards_stamp(
+    client: TestClient, auth: dict[str, str], pathway
+) -> None:
+    """CB2 Crema Commander feedback (Q1–Q7) validates choices, stores extra_responses, and awards CB2."""
+    reg = _register(client, name="Crema Tester", phone="9602 1111", nric_last4="621A")
+    headers = {"Authorization": f"Bearer {reg['passport_token']}"}
+    person_id = reg["person"]["id"]
+
+    # Reject >2 skills in Q3
+    bad_skills = client.post(
+        "/api/passport/feedback",
+        headers=headers,
+        json={
+            "module_code": "CB2",
+            "session_enjoyment": "loved",
+            "brewing_confidence": "confident",
+            "improvement_priority": "more_hands_on",
+            "wants_more_kopi": "yes",
+            "wants_to_volunteer": "yes",
+            "keen_to_be_contacted": True,
+            "extra_responses": {
+                "cb2_skills_to_improve": [
+                    "grinder_dialling",
+                    "dosing_tamping",
+                    "pulling_espresso",
+                ],
+                "cb2_counter_readiness": "excited_cant_wait",
+                "cb2_cb3_readiness": ["can_already"],
+            },
+        },
+    )
+    assert bad_skills.status_code == 422
+
+    # Reject invalid Q5 counter readiness
+    bad_counter = client.post(
+        "/api/passport/feedback",
+        headers=headers,
+        json={
+            "module_code": "CB2",
+            "session_enjoyment": "loved",
+            "brewing_confidence": "confident",
+            "improvement_priority": "more_hands_on",
+            "wants_more_kopi": "yes",
+            "wants_to_volunteer": "yes",
+            "keen_to_be_contacted": True,
+            "extra_responses": {
+                "cb2_skills_to_improve": ["pulling_espresso"],
+                "cb2_counter_readiness": "bogus_choice",
+                "cb2_cb3_readiness": ["can_already"],
+            },
+        },
+    )
+    assert bad_counter.status_code == 422
+
+    # Reject empty Q6 selection
+    bad_cb3 = client.post(
+        "/api/passport/feedback",
+        headers=headers,
+        json={
+            "module_code": "CB2",
+            "session_enjoyment": "loved",
+            "brewing_confidence": "confident",
+            "improvement_priority": "more_hands_on",
+            "wants_more_kopi": "yes",
+            "wants_to_volunteer": "yes",
+            "keen_to_be_contacted": True,
+            "extra_responses": {
+                "cb2_skills_to_improve": ["pulling_espresso"],
+                "cb2_counter_readiness": "confident_with_team",
+                "cb2_cb3_readiness": [],
+            },
+        },
+    )
+    assert bad_cb3.status_code == 422
+
+    # Valid CB2 submission with 2 skills in Q3 and both options in Q6
+    ok = client.post(
+        "/api/passport/feedback",
+        headers=headers,
+        json={
+            "module_code": "CB2",
+            "session_enjoyment": "loved",
+            "brewing_confidence": "getting_there",
+            "improvement_priority": "more_hands_on",
+            "wants_more_kopi": "yes",
+            "wants_to_volunteer": "yes",
+            "contact_opt_in_community": True,
+            "keen_to_be_contacted": True,
+            "comments": "Pulled my first golden crema shot!",
+            "extra_responses": {
+                "cb2_skills_to_improve": ["grinder_dialling", "pulling_espresso"],
+                "cb2_counter_readiness": "confident_with_team",
+                "cb2_cb3_readiness": ["can_already", "need_practice"],
+            },
+        },
+    )
+    assert ok.status_code == 200, ok.text
+    fb = ok.json()["feedback"]
+    assert fb["module_code"] == "CB2"
+    assert fb["next_module_code"] == "CB3"
+    assert fb["brewing_confidence"] == "getting_there"
+    assert fb["improvement_priority"] == "more_hands_on"
+    assert fb["extra_responses"] == {
+        "cb2_skills_to_improve": ["grinder_dialling", "pulling_espresso"],
+        "cb2_counter_readiness": "confident_with_team",
+        "cb2_cb3_readiness": ["can_already", "need_practice"],
+    }
+
+    # Stamp awarded immediately on Passport and Admin
+    admin_person = client.get(f"/api/people/{person_id}", headers=auth).json()
+    assert "CB2" in admin_person["tier"]["core_completed"]
+
+    # Exposed in /api/feedback admin queue
+    queue = client.get("/api/feedback", params={"module_code": "CB2"}, headers=auth).json()
+    assert len(queue["items"]) == 1
+    assert queue["items"][0]["extra_responses"] == fb["extra_responses"]
+
+    # Duplicate blocked with 409
+    dup = client.post(
+        "/api/passport/feedback",
+        headers=headers,
+        json={
+            "module_code": "CB2",
+            "session_enjoyment": "good",
+            "brewing_confidence": "confident",
+            "improvement_priority": "just_right",
+            "wants_more_kopi": "yes",
+            "wants_to_volunteer": "yes",
+            "extra_responses": {
+                "cb2_skills_to_improve": ["next_challenge"],
+                "cb2_counter_readiness": "excited_cant_wait",
+                "cb2_cb3_readiness": ["can_already"],
+            },
+        },
+    )
+    assert dup.status_code == 409

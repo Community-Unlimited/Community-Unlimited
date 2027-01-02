@@ -173,6 +173,7 @@ def list_feedback_queue(
                 decision_source=row.decision_source,
                 decision_source_other=row.decision_source_other,
                 comments=row.comments,
+                extra_responses=row.extra_responses,
                 submitted_at=row.submitted_at,
                 is_test=person.is_test,
                 priority_group="keen" if row.keen_to_be_contacted else "not_keen",

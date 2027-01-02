@@ -184,7 +184,58 @@ const CB1_Q5_OPTIONS = [
 
 // Q6 options imported from ../api/attribution so Fast Refresh stays clean.
 
-// Non-CB1 (CB2–CB7) quick check-in options
+// CB2: Crema Commander questionnaire options (Q1–Q7)
+const CB2_Q1_OPTIONS = [
+  { value: "loved" as const, label: "❤️ Absolutely loved it!" },
+  { value: "good" as const, label: "😊 That was a good brew!" },
+  { value: "okay" as const, label: "😐 A little room for improvement." },
+] as const;
+
+const CB2_Q2_OPTIONS = [
+  { value: "confident" as const, label: "Bring it on!" },
+  { value: "getting_there" as const, label: "A few more shots and I'll get there." },
+  { value: "needs_guidance" as const, label: "Keep my Brew Kaki close by, please!" },
+] as const;
+
+const CB2_Q3_OPTIONS = [
+  { value: "grinder_dialling", label: "Mastering the grinder and dialling in" },
+  { value: "dosing_tamping", label: "Dosing, distributing and tamping" },
+  { value: "pulling_espresso", label: "Pulling that beautiful espresso shot" },
+  { value: "tasting_troubleshooting", label: "Tasting and troubleshooting" },
+  { value: "milk_based_coffee", label: "Making milk-based coffee (if covered)" },
+  { value: "equipment_care", label: "Caring for our coffee equipment" },
+  { value: "next_challenge", label: "Bring on the next challenge!" },
+] as const;
+
+const CB2_Q4_OPTIONS = [
+  { value: "more_hands_on" as const, label: "More hands-on practice" },
+  { value: "more_tips" as const, label: "More tips and explanations" },
+  { value: "more_questions" as const, label: "More time for questions" },
+  { value: "more_tasting" as const, label: "More coffee tasting" },
+  { value: "just_right" as const, label: "Just right for me!" },
+] as const;
+
+const CB2_Q5_OPTIONS = [
+  { value: "excited_cant_wait", label: "I'm excited. Can't wait to start!" },
+  {
+    value: "confident_with_team",
+    label: "I'm confident. With help from my fellow volunteers, I can do this!",
+  },
+  {
+    value: "more_practice_ready",
+    label: "A little more practice and I'll be ready!",
+  },
+] as const;
+
+const CB2_Q6_OPTIONS = [
+  { value: "can_already", label: "I can already !" },
+  {
+    value: "need_practice",
+    label: "Need practice. No practice, no pain. No pain, no perfection. I get it. 😂",
+  },
+] as const;
+
+// Non-CB1/CB2 (CB3–CB7) quick check-in options
 const GENERAL_ENJOYMENT_OPTIONS = [
   { value: "loved", label: "Loved it!" },
   { value: "good", label: "Pretty good!" },
@@ -329,6 +380,12 @@ export default function SessionFeedback({
   const [comments, setComments] = useState("");
   const [generalKeen, setGeneralKeen] = useState<boolean | null>(null);
 
+  // CB2 Crema Commander specific state (no preselected answers)
+  const [cb2Skills, setCb2Skills] = useState<string[]>([]);
+  const [cb2CounterReadiness, setCb2CounterReadiness] = useState<string | null>(null);
+  const [cb2Cb3Readiness, setCb2Cb3Readiness] = useState<string[]>([]);
+  const [cb2Submitted, setCb2Submitted] = useState(false);
+
   const [submitBusy, setSubmitBusy] = useState(false);
   const [redirecting, setRedirecting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
@@ -368,6 +425,7 @@ export default function SessionFeedback({
       : null;
   const moduleCode = eventModule ?? fallbackModule;
   const isCB1 = moduleCode === "CB1";
+  const isCB2 = moduleCode === "CB2";
   const sessionMeta = SESSION_META[moduleCode] ?? SESSION_META.CB1;
 
   const nextStepText =
@@ -410,6 +468,30 @@ export default function SessionFeedback({
     setDecisionSourceOther("");
     setComments("");
     setGeneralKeen(null);
+    setCb2Skills([]);
+    setCb2CounterReadiness(null);
+    setCb2Cb3Readiness([]);
+    setCb2Submitted(false);
+  }
+
+  function toggleCb2Skill(value: string) {
+    setCb2Skills((prev) => {
+      if (prev.includes(value)) {
+        return prev.filter((item) => item !== value);
+      }
+      if (prev.length >= 2) {
+        return prev;
+      }
+      return [...prev, value];
+    });
+  }
+
+  function toggleCb2Cb3(value: string) {
+    setCb2Cb3Readiness((prev) =>
+      prev.includes(value)
+        ? prev.filter((item) => item !== value)
+        : [...prev, value],
+    );
   }
 
   async function handleUnlock(event: React.FormEvent) {
@@ -458,11 +540,105 @@ export default function SessionFeedback({
       setSubmitError(
         isCB1
           ? "Please answer Q1: How was your kopi adventure today?"
-          : `Please let us know how you enjoyed today's ${moduleCode} session.`,
+          : isCB2
+            ? "Please answer Q1: How was your Crema Commander adventure?"
+            : `Please let us know how you enjoyed today's ${moduleCode} session.`,
       );
       scrollToTop();
       return;
     }
+
+    if (isCB2) {
+      if (!brewingConfidence) {
+        setSubmitError(
+          "Please answer Q2: Put an espresso machine in front of you tomorrow. How would you feel?",
+        );
+        scrollToTop();
+        return;
+      }
+      if (cb2Skills.length < 1 || cb2Skills.length > 2) {
+        setSubmitError(
+          "Please answer Q3: Pick 1 or 2 things you would like to get better at.",
+        );
+        scrollToTop();
+        return;
+      }
+      if (!improvementPriority) {
+        setSubmitError("Please answer Q4: Help us make the next CB2 even better.");
+        scrollToTop();
+        return;
+      }
+      if (!cb2CounterReadiness) {
+        setSubmitError(
+          "Please answer Q5: Imagine yourself behind the counter at a KOPINITY Kopi Corner.",
+        );
+        scrollToTop();
+        return;
+      }
+      if (cb2Cb3Readiness.length < 1) {
+        setSubmitError("Please answer Q6: Choose 1 or both options for CB3: Vibe Catalyst.");
+        scrollToTop();
+        return;
+      }
+
+      const mappedVolunteer: "yes" | "maybe" =
+        cb2CounterReadiness === "more_practice_ready" ? "maybe" : "yes";
+
+      setSubmitBusy(true);
+      try {
+        const res = await passportPost<SessionFeedbackResponse>(
+          "/api/passport/feedback",
+          {
+            module_code: "CB2",
+            event_id: parsedEventId,
+            session_enjoyment: enjoyment,
+            brewing_confidence: brewingConfidence,
+            improvement_priority: improvementPriority,
+            improvement_other: null,
+            wants_more_kopi: "yes",
+            wants_to_volunteer: mappedVolunteer,
+            contact_opt_in_cb2: null,
+            contact_opt_in_community: mappedVolunteer === "yes",
+            keen_to_be_contacted: true,
+            decision_source: null,
+            decision_source_other: null,
+            comments: comments.trim() || null,
+            extra_responses: {
+              cb2_skills_to_improve: cb2Skills,
+              cb2_counter_readiness: cb2CounterReadiness,
+              cb2_cb3_readiness: cb2Cb3Readiness,
+            },
+          },
+        );
+        setPassportToken(res.passport_token);
+        setCb2Submitted(true);
+        await Promise.all([
+          queryClient.invalidateQueries({ queryKey: ["passport-me"] }),
+          queryClient.invalidateQueries({ queryKey: ["passport-cb2-status"] }),
+        ]).catch(() => undefined);
+        window.scrollTo({ top: 0, behavior: "smooth" });
+        return;
+      } catch (err) {
+        if (err instanceof ApiError && err.status === 409) {
+          setCb2Submitted(true);
+          await queryClient
+            .invalidateQueries({ queryKey: ["passport-me"] })
+            .catch(() => undefined);
+          window.scrollTo({ top: 0, behavior: "smooth" });
+          return;
+        }
+        setSubmitError(
+          (err as Error).message ||
+            "We couldn't save your feedback just now. Please try again.",
+        );
+        setSubmitFailedRemotely(true);
+        scrollToTop();
+        return;
+      } finally {
+        setSubmitBusy(false);
+      }
+    }
+
     if (isCB1 && !brewingConfidence) {
       setSubmitError("Please answer Q2: Ready to brew your own cup of kopi?");
       scrollToTop();
@@ -630,12 +806,12 @@ export default function SessionFeedback({
 
           <div className="p-6 sm:p-8">
             <h1 className="text-[1.625rem] font-bold leading-tight tracking-[-0.015em] text-cu-ink">
-              {moduleCode} 2-Min Feedback
+              {isCB2 ? "KOPINITY CB2 — CREMA COMMANDER" : `${moduleCode} 2-Min Feedback`}
             </h1>
             <p className="mt-2 text-cu-body leading-relaxed text-cu-body-text">
               Enter your mobile number and NRIC to open your check-in for{" "}
               <strong className="text-cu-ink">
-                {moduleCode} — {sessionMeta.name}
+                {isCB2 ? "CB2 — Crema Commander" : `${moduleCode} — ${sessionMeta.name}`}
               </strong>
               .
             </p>
@@ -714,6 +890,65 @@ export default function SessionFeedback({
   }
 
   const firstName = getFirstName(passportMember.preferred_name);
+
+  // -------------------------------------------------------------------------
+  // CB2 COMPLETION CELEBRATION SCREEN ("YOU'RE ONE STEP CLOSER!")
+  // -------------------------------------------------------------------------
+  if (isCB2 && cb2Submitted) {
+    return (
+      <div className="mx-auto max-w-[560px] pt-2 sm:pt-8">
+        <section className="overflow-hidden rounded-2xl border border-cu-border bg-cu-surface shadow-[0_14px_40px_rgba(5,53,49,0.14)]">
+          <div aria-hidden="true" className="h-2 w-full bg-cu-teal" />
+          <div className="bg-cu-emerald px-6 py-7 text-white sm:px-8">
+            <span className="inline-flex items-center gap-2 rounded-full border border-emerald-400/40 bg-emerald-500/20 px-3 py-1 text-xs font-bold uppercase tracking-[0.07em] text-emerald-200">
+              <CheckCircleIcon className="size-4" />
+              CB2 Feedback Submitted · CB2 Stamp Earned
+            </span>
+            <h1 className="mt-4 text-[1.75rem] font-extrabold leading-tight tracking-[-0.015em] text-white sm:text-[2.125rem]">
+              YOU&apos;RE ONE STEP CLOSER!
+            </h1>
+          </div>
+
+          <div className="space-y-5 p-6 sm:p-8">
+            <p className="text-[1.0625rem] leading-relaxed text-cu-ink">
+              Somewhere in our neighbourhood, someone needs more than a cup of
+              coffee. Perhaps a listening ear, a familiar face or simply someone
+              who remembers their name.
+            </p>
+            <p className="text-[1.0625rem] font-semibold leading-relaxed text-cu-emerald">
+              That someone could be you.
+            </p>
+
+            <div className="rounded-2xl border border-cu-teal-edge bg-cu-teal-tint/60 px-5 py-4 text-center">
+              <p className="text-[1.0625rem] font-bold text-cu-emerald">
+                Coffee is our medium. People are our purpose.
+              </p>
+              <p className="mt-1.5 text-xs font-extrabold uppercase tracking-[0.08em] text-cu-teal-ink">
+                KOPINITY — IT STARTS WITH A CUP. ONE CUP, ENDLESS CONNECTIONS.
+              </p>
+            </div>
+
+            <div className="space-y-3 pt-2">
+              <Link
+                to="/passport"
+                className="tap-target inline-flex w-full items-center justify-center gap-2 rounded-xl bg-cu-orange px-5 py-3.5 text-[1.0625rem] font-bold text-cu-emerald-ink shadow-[0_6px_18px_rgba(234,92,42,0.22)] transition hover:brightness-110"
+              >
+                Open My Kopinity Passport
+                <ArrowRightIcon className="size-4" />
+              </Link>
+              <button
+                type="button"
+                onClick={handleSwitchPerson}
+                className="tap-target inline-flex w-full items-center justify-center rounded-xl border border-cu-border-strong bg-cu-mist px-4 py-3 text-sm font-bold text-cu-teal-ink transition hover:bg-cu-teal-tint"
+              >
+                Not {firstName}? Submit for another person
+              </button>
+            </div>
+          </div>
+        </section>
+      </div>
+    );
+  }
 
   // -------------------------------------------------------------------------
   // RETURNING DUPLICATE GUARD (re-scanning the QR code after already submitting)
@@ -813,6 +1048,23 @@ export default function SessionFeedback({
                 A little kopi. A little discovery. Perhaps the start of
                 something bigger. A few quick taps. About 2 minutes. No exam,
                 promise!
+              </p>
+            </>
+          ) : isCB2 ? (
+            <>
+              <p className="mt-3.5 text-xs font-extrabold uppercase tracking-[0.1em] text-cu-teal-edge">
+                KOPINITY CB2 — CREMA COMMANDER
+              </p>
+              <h1 className="mt-1.5 text-[1.625rem] font-extrabold leading-tight tracking-[-0.015em] text-white sm:text-[2rem]">
+                THE CREMA IS JUST THE BEGINNING.
+              </h1>
+              <p className="mt-2.5 text-cu-body leading-relaxed text-cu-teal-edge/95">
+                You&apos;ve brewed. You&apos;ve pulled shots. You&apos;ve
+                probably made a few beautiful mistakes along the way!
+              </p>
+              <p className="mt-2 text-cu-body leading-relaxed text-cu-teal-edge/95">
+                But the best part of this adventure is still ahead — someone out
+                there is waiting to enjoy the cup you will brew.
               </p>
             </>
           ) : (
@@ -1300,9 +1552,272 @@ export default function SessionFeedback({
               </Button>
             </div>
           </section>
+        ) : isCB2 ? (
+          /* =================================================================
+             CB2: CREMA COMMANDER QUESTIONNAIRE (Q1–Q7, no preselected answers)
+             ================================================================= */
+          <section className="space-y-7 rounded-2xl border border-cu-border bg-cu-surface p-5 shadow-[0_1px_3px_rgba(31,42,46,0.06)] sm:p-7">
+            {/* 1. How was your Crema Commander adventure? */}
+            <fieldset>
+              <legend className="text-cu-h3 font-bold text-cu-emerald">
+                1. How was your Crema Commander adventure?{" "}
+                <span className="text-cu-red" aria-label="required">
+                  *
+                </span>
+              </legend>
+              <div className="mt-3 space-y-2.5">
+                {CB2_Q1_OPTIONS.map((opt) => {
+                  const selected = enjoyment === opt.value;
+                  return (
+                    <label
+                      key={opt.value}
+                      className={choiceCardClass(selected, "teal")}
+                    >
+                      <input
+                        type="radio"
+                        name="cb2_q1"
+                        value={opt.value}
+                        checked={selected}
+                        onChange={() => setEnjoyment(opt.value)}
+                        className="mt-1 h-5 w-5 shrink-0 accent-cu-teal-ink"
+                      />
+                      <span className="text-cu-body font-semibold text-cu-ink">
+                        {opt.label}
+                      </span>
+                    </label>
+                  );
+                })}
+              </div>
+            </fieldset>
+
+            {/* 2. Put an espresso machine in front of you tomorrow. How would you feel? */}
+            <fieldset className="border-t border-cu-line pt-6">
+              <legend className="text-cu-h3 font-bold text-cu-emerald">
+                2. Put an espresso machine in front of you tomorrow. How would
+                you feel?{" "}
+                <span className="text-cu-red" aria-label="required">
+                  *
+                </span>
+              </legend>
+              <div className="mt-3 space-y-2.5">
+                {CB2_Q2_OPTIONS.map((opt) => {
+                  const selected = brewingConfidence === opt.value;
+                  return (
+                    <label
+                      key={opt.value}
+                      className={choiceCardClass(selected, "teal")}
+                    >
+                      <input
+                        type="radio"
+                        name="cb2_q2"
+                        value={opt.value}
+                        checked={selected}
+                        onChange={() => setBrewingConfidence(opt.value)}
+                        className="mt-1 h-5 w-5 shrink-0 accent-cu-teal-ink"
+                      />
+                      <span className="text-cu-body font-semibold text-cu-ink">
+                        {opt.label}
+                      </span>
+                    </label>
+                  );
+                })}
+              </div>
+            </fieldset>
+
+            {/* 3. What would you like to get better at? (Pick up to two) */}
+            <fieldset className="border-t border-cu-line pt-6">
+              <div className="flex flex-wrap items-baseline justify-between gap-2">
+                <legend className="text-cu-h3 font-bold text-cu-emerald">
+                  3. What would you like to get better at?{" "}
+                  <span className="text-cu-red" aria-label="required">
+                    *
+                  </span>
+                </legend>
+                <span className="rounded-full border border-cu-teal-edge bg-cu-teal-tint/60 px-2.5 py-0.5 text-xs font-bold text-cu-teal-ink">
+                  {cb2Skills.length} / 2 selected
+                </span>
+              </div>
+              <p className="mt-1 text-sm text-cu-body-text">Pick up to two.</p>
+              <div className="mt-3 space-y-2.5">
+                {CB2_Q3_OPTIONS.map((opt) => {
+                  const selected = cb2Skills.includes(opt.value);
+                  const disabled = !selected && cb2Skills.length >= 2;
+                  return (
+                    <label
+                      key={opt.value}
+                      className={`${choiceCardClass(selected, "teal")} ${
+                        disabled ? "cursor-not-allowed opacity-55" : ""
+                      }`}
+                    >
+                      <input
+                        type="checkbox"
+                        name="cb2_q3"
+                        value={opt.value}
+                        checked={selected}
+                        disabled={disabled}
+                        onChange={() => toggleCb2Skill(opt.value)}
+                        className="mt-1 h-5 w-5 shrink-0 rounded accent-cu-teal-ink"
+                      />
+                      <span className="text-cu-body font-semibold text-cu-ink">
+                        {opt.label}
+                      </span>
+                    </label>
+                  );
+                })}
+              </div>
+            </fieldset>
+
+            {/* 4. Help us make the next CB2 even better. */}
+            <fieldset className="border-t border-cu-line pt-6">
+              <legend className="text-cu-h3 font-bold text-cu-emerald">
+                4. Help us make the next CB2 even better.{" "}
+                <span className="text-cu-red" aria-label="required">
+                  *
+                </span>
+              </legend>
+              <div className="mt-3 space-y-2.5">
+                {CB2_Q4_OPTIONS.map((opt) => {
+                  const selected = improvementPriority === opt.value;
+                  return (
+                    <label
+                      key={opt.value}
+                      className={choiceCardClass(selected, "teal")}
+                    >
+                      <input
+                        type="radio"
+                        name="cb2_q4"
+                        value={opt.value}
+                        checked={selected}
+                        onChange={() => setImprovementPriority(opt.value)}
+                        className="mt-1 h-5 w-5 shrink-0 accent-cu-teal-ink"
+                      />
+                      <span className="text-cu-body font-semibold text-cu-ink">
+                        {opt.label}
+                      </span>
+                    </label>
+                  );
+                })}
+              </div>
+            </fieldset>
+
+            {/* 5. Imagine yourself behind the counter at a KOPINITY Kopi Corner */}
+            <fieldset className="border-t border-cu-line pt-6">
+              <legend className="text-cu-h3 font-bold text-cu-emerald">
+                5. Imagine yourself behind the counter at a KOPINITY Kopi
+                Corner, brewing for our community. How do you feel?{" "}
+                <span className="text-cu-red" aria-label="required">
+                  *
+                </span>
+              </legend>
+              <div className="mt-3 space-y-2.5">
+                {CB2_Q5_OPTIONS.map((opt) => {
+                  const selected = cb2CounterReadiness === opt.value;
+                  return (
+                    <label
+                      key={opt.value}
+                      className={choiceCardClass(selected, "green")}
+                    >
+                      <input
+                        type="radio"
+                        name="cb2_q5"
+                        value={opt.value}
+                        checked={selected}
+                        onChange={() => setCb2CounterReadiness(opt.value)}
+                        className="mt-1 h-5 w-5 shrink-0 accent-cu-green"
+                      />
+                      <span className="text-cu-body font-semibold text-cu-ink">
+                        {opt.label}
+                      </span>
+                    </label>
+                  );
+                })}
+              </div>
+            </fieldset>
+
+            {/* 6. NEXT STOP — CB3: VIBE CATALYST (Choose 1 or both !) */}
+            <fieldset className="border-t border-cu-line pt-6">
+              <legend className="text-cu-h3 font-bold text-cu-emerald">
+                6. NEXT STOP — CB3: VIBE CATALYST{" "}
+                <span className="text-cu-red" aria-label="required">
+                  *
+                </span>
+              </legend>
+              <div className="mt-2 rounded-xl border border-cu-teal-edge bg-cu-teal-tint/55 px-4 py-3 text-sm leading-relaxed text-cu-ink">
+                <p>
+                  Making great coffee is one thing. Making someone feel welcome,
+                  valued and connected is another.
+                </p>
+                <p className="mt-1 font-semibold text-cu-emerald">
+                  Let&apos;s bring the two together. Choose 1 or both !
+                </p>
+              </div>
+              <div className="mt-3.5 space-y-2.5">
+                {CB2_Q6_OPTIONS.map((opt) => {
+                  const selected = cb2Cb3Readiness.includes(opt.value);
+                  return (
+                    <label
+                      key={opt.value}
+                      className={choiceCardClass(selected, "teal")}
+                    >
+                      <input
+                        type="checkbox"
+                        name="cb2_q6"
+                        value={opt.value}
+                        checked={selected}
+                        onChange={() => toggleCb2Cb3(opt.value)}
+                        className="mt-1 h-5 w-5 shrink-0 rounded accent-cu-teal-ink"
+                      />
+                      <span className="text-cu-body font-semibold text-cu-ink">
+                        {opt.label}
+                      </span>
+                    </label>
+                  );
+                })}
+              </div>
+            </fieldset>
+
+            {/* 7. SPILL THE BEANS! (Optional) */}
+            <div className="border-t border-cu-line pt-6">
+              <div className="flex flex-wrap items-baseline justify-between gap-2">
+                <label
+                  htmlFor="cb2-spill-the-beans"
+                  className="text-cu-h3 font-bold text-cu-emerald"
+                >
+                  7. SPILL THE BEANS!
+                </label>
+                <span className="rounded-full border border-cu-border bg-cu-panel px-2.5 py-0.5 text-xs font-semibold text-cu-body-text">
+                  Optional
+                </span>
+              </div>
+              <p className="mt-1 text-sm text-cu-body-text">
+                A little feedback, a funny moment, a new discovery or some words
+                of encouragement for your fellow Brew Kaki?
+              </p>
+              <textarea
+                id="cb2-spill-the-beans"
+                rows={4}
+                className={`${formInputClass} mt-3`}
+                value={comments}
+                onChange={(e) => setComments(e.target.value)}
+                maxLength={1000}
+                placeholder="Spill the beans here…"
+              />
+            </div>
+
+            <div className="border-t border-cu-line pt-5">
+              <Button
+                type="submit"
+                disabled={submitBusy}
+                className="w-full py-3.5 text-[1.0625rem] shadow-[0_6px_18px_rgba(234,92,42,0.22)]"
+              >
+                {submitBusy ? "Submitting…" : "Submit Feedback"}
+                <ArrowRightIcon className="size-4" />
+              </Button>
+            </div>
+          </section>
         ) : (
           /* =================================================================
-             CB2–CB7 / COMMUNITY 2-MINUTE CHECK-IN (no preselected answers)
+             CB3–CB7 / COMMUNITY 2-MINUTE CHECK-IN (no preselected answers)
              ================================================================= */
           <section className="space-y-7 rounded-2xl border border-cu-border bg-cu-surface p-5 shadow-[0_1px_3px_rgba(31,42,46,0.06)] sm:p-7">
             <fieldset>

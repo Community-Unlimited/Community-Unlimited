@@ -10,8 +10,10 @@ those who opt out are pushed below the keen list.
 from __future__ import annotations
 
 from datetime import datetime
+from typing import Any
 
 from sqlalchemy import (
+    JSON,
     Boolean,
     ForeignKey,
     Index,
@@ -48,6 +50,25 @@ DECISION_SOURCE_CHOICES = (
     "unknown",
 )
 INTEREST_CHOICES = ("yes", "maybe", "no")
+
+CB2_SKILLS_CHOICES = (
+    "grinder_dialling",
+    "dosing_tamping",
+    "pulling_espresso",
+    "tasting_troubleshooting",
+    "milk_based_coffee",
+    "equipment_care",
+    "next_challenge",
+)
+CB2_COUNTER_READINESS_CHOICES = (
+    "excited_cant_wait",
+    "confident_with_team",
+    "more_practice_ready",
+)
+CB2_CB3_READINESS_CHOICES = (
+    "can_already",
+    "need_practice",
+)
 
 FEEDBACK_MODULE_CODES = (
     "CB1",
@@ -135,8 +156,11 @@ class SessionFeedback(Base, TimestampMixin):
     decision_source: Mapped[str | None] = mapped_column(String(STATUS_LEN))
     decision_source_other: Mapped[str | None] = mapped_column(Text)
 
-    # Optional reflection ("One last drop..." — no public reuse without separate permission)
+    # Optional reflection ("One last drop..." / CB2 "Spill the beans!")
     comments: Mapped[str | None] = mapped_column(Text)
+    # Module-specific structured answers (e.g. CB2 skills to improve, counter
+    # readiness, CB3 Vibe Catalyst readiness).
+    extra_responses: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
     submitted_at: Mapped[datetime] = mapped_column(
         UtcDateTime, default=utcnow, nullable=False
     )

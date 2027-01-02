@@ -17,12 +17,21 @@ const headers = [
   "Satisfaction",
   "Confidence",
   "Improvement",
+  "CB2 Skills (Q3)",
+  "CB2 Counter Readiness (Q5)",
+  "CB3 Vibe Catalyst (Q6)",
   "Other Feedback",
   "QA/Test",
   "Submitted (SGT)",
 ];
 
+function formatExtraList(val: unknown): string {
+  if (!Array.isArray(val)) return "";
+  return val.map((v) => String(v)).join(", ");
+}
+
 function feedbackRow(item: FeedbackQueueItem) {
+  const extra = item.extra_responses ?? {};
   return [
     item.priority_rank,
     item.member_code,
@@ -36,6 +45,9 @@ function feedbackRow(item: FeedbackQueueItem) {
     item.session_enjoyment,
     item.brewing_confidence ?? "",
     item.improvement_priority ?? "",
+    formatExtraList(extra.cb2_skills_to_improve),
+    typeof extra.cb2_counter_readiness === "string" ? extra.cb2_counter_readiness : "",
+    formatExtraList(extra.cb2_cb3_readiness),
     item.comments ?? "",
     item.is_test ? "Yes" : "No",
     formatSgtDateTime(item.submitted_at),
@@ -65,9 +77,9 @@ export function FeedbackDownloads({
           stickyRowsCount: 1,
           columns: headers.map((header, index) => ({
             width:
-              index === 12
+              index === 15
                 ? 36
-                : index === 2 || index === 4
+                : index === 2 || index === 4 || index === 12
                   ? 28
                   : Math.max(14, header.length + 3),
           })),

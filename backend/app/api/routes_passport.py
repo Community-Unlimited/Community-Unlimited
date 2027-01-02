@@ -17,6 +17,11 @@ from sqlalchemy import select, update
 
 from app.deps import CurrentPassportPerson, DbSession, bearer
 from app.models import Enrollment, Module, Person, ScheduledEvent, SessionFeedback, utcnow
+from app.models.feedback import (
+    CB2_CB3_READINESS_CHOICES,
+    CB2_COUNTER_READINESS_CHOICES,
+    CB2_SKILLS_CHOICES,
+)
 from app.rate_limit import (
     check_passport_attempt,
     record_passport_failure,
@@ -209,6 +214,45 @@ def submit_session_feedback(
                 detail="Please pick the one improvement that would help you most (Q3).",
             )
 
+    clean_extra: dict[str, object] | None = None
+    if module_code == "CB2" and payload.extra_responses is not None:
+        raw_extra = payload.extra_responses
+        skills = raw_extra.get("cb2_skills_to_improve")
+        if (
+            not isinstance(skills, list)
+            or not (1 <= len(skills) <= 2)
+            or any(s not in CB2_SKILLS_CHOICES for s in skills)
+            or len(set(skills)) != len(skills)
+        ):
+            raise HTTPException(
+                status_code=422,
+                detail="Please pick 1 or 2 skills you would like to get better at (Q3).",
+            )
+        counter = raw_extra.get("cb2_counter_readiness")
+        if counter not in CB2_COUNTER_READINESS_CHOICES:
+            raise HTTPException(
+                status_code=422,
+                detail="Please share how you feel about brewing behind a Kopi Corner counter (Q5).",
+            )
+        cb3_ready = raw_extra.get("cb2_cb3_readiness")
+        if (
+            not isinstance(cb3_ready, list)
+            or not (1 <= len(cb3_ready) <= 2)
+            or any(c not in CB2_CB3_READINESS_CHOICES for c in cb3_ready)
+            or len(set(cb3_ready)) != len(cb3_ready)
+        ):
+            raise HTTPException(
+                status_code=422,
+                detail="Please choose 1 or both options for CB3: Vibe Catalyst (Q6).",
+            )
+        clean_extra = {
+            "cb2_skills_to_improve": list(skills),
+            "cb2_counter_readiness": counter,
+            "cb2_cb3_readiness": list(cb3_ready),
+        }
+    elif payload.extra_responses is not None:
+        clean_extra = dict(payload.extra_responses)
+
     existing = db.scalar(
         select(SessionFeedback).where(
             SessionFeedback.person_id == person.id,
@@ -279,6 +323,7 @@ def submit_session_feedback(
         decision_source=decision_source,
         decision_source_other=decision_source_other,
         comments=clean_comments,
+        extra_responses=clean_extra,
         submitted_at=now,
     )
     db.add(record)
@@ -306,6 +351,7 @@ def submit_session_feedback(
             "brewing_confidence": record.brewing_confidence,
             "improvement_priority": record.improvement_priority,
             "decision_source": record.decision_source,
+            "extra_responses": record.extra_responses,
         },
     )
     db.commit()
